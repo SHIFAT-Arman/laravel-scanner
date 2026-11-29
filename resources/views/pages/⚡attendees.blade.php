@@ -941,7 +941,7 @@ new #[Title('Attendees')] class extends Component
 
 <section class="w-full min-w-0 space-y-6">
     @if (in_array($section, ['index', 'all'], true))
-    <div class="grid gap-4 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)] lg:items-end">
+    <div class="grid gap-4 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)] lg:items-start">
         <div class="min-w-0">
             <flux:heading size="xl">{{ __('Attendees') }}</flux:heading>
             <flux:text class="mt-2">{{ __('Search attendees and manage their details.') }}</flux:text>
@@ -952,31 +952,6 @@ new #[Title('Attendees')] class extends Component
                 <flux:select.option value="email">{{ __('Email') }}</flux:select.option>
                 <flux:select.option value="outlook_email">{{ __('Outlook email') }}</flux:select.option>
             </flux:select>
-            <flux:button class="w-full shrink-0 sm:w-auto" wire:click="downloadSelectedQrs" wire:loading.attr="disabled" wire:target="downloadSelectedQrs">
-                {{ __('Download selected QRs') }}
-            </flux:button>
-            <flux:button class="w-full shrink-0 sm:w-auto" wire:click="queueSelectedInvitations" wire:loading.attr="disabled" wire:target="queueSelectedInvitations">
-                {{ __('Queue selected emails') }}
-            </flux:button>
-            <flux:button class="w-full shrink-0 sm:w-auto" wire:click="queueSelectedReminders" wire:loading.attr="disabled" wire:target="queueSelectedReminders">
-                {{ __('Queue membership kit reminders') }}
-            </flux:button>
-            <flux:dropdown>
-                <flux:button icon-trailing="chevron-down" class="w-full shrink-0 sm:w-auto">
-                    {{ __('Export options') }}
-                </flux:button>
-                <flux:menu class="w-64">
-                    <flux:checkbox.group wire:model.live="exportFields" :label="__('Columns to export')">
-                        @foreach (self::EXPORT_FIELDS as $field)
-                            <flux:checkbox :value="$field" :label="\Illuminate\Support\Str::headline($field)" wire:key="export-field-{{ $field }}" />
-                        @endforeach
-                    </flux:checkbox.group>
-                    <flux:menu.separator />
-                    <flux:menu.item wire:click="export" wire:loading.attr="disabled" wire:target="export">
-                        {{ __('Export selected rows') }}
-                    </flux:menu.item>
-                </flux:menu>
-            </flux:dropdown>
             <flux:button class="w-full shrink-0 sm:w-auto" variant="primary" wire:click="create">{{ __('Add attendee') }}</flux:button>
         </div>
     </div>
@@ -1020,9 +995,14 @@ new #[Title('Attendees')] class extends Component
             <flux:button wire:click="downloadAiubTemplate">{{ __('Download template') }}</flux:button>
         </div>
 
-        <div wire:loading wire:target="aiubCsv" class="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300" role="status" aria-live="polite">
-            <span class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
-            {{ __('Uploading CSV...') }}
+        <div wire:loading wire:target="aiubCsv" class="space-y-2" role="status" aria-live="polite">
+            <div class="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10" aria-hidden="true">
+                <div class="h-full w-full animate-pulse rounded-full bg-accent"></div>
+            </div>
+            <div class="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300">
+                <span class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+                {{ __('Uploading CSV...') }}
+            </div>
         </div>
 
         @if ($errors->has('aiubCsv'))
@@ -1094,6 +1074,12 @@ new #[Title('Attendees')] class extends Component
                 </table>
             </div>
 
+            <div wire:loading wire:target="applyAiubImport" class="mb-2" role="status" aria-live="polite">
+                <div class="h-1.5 w-full overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10" aria-hidden="true">
+                    <div class="h-full w-full animate-pulse rounded-full bg-accent"></div>
+                </div>
+            </div>
+
             <div class="flex flex-wrap justify-end gap-2">
                 <flux:button wire:click="cancelAiubImport">{{ __('Cancel') }}</flux:button>
                 @if (! $errors->has('aiubCsv'))
@@ -1146,10 +1132,37 @@ new #[Title('Attendees')] class extends Component
     </div>
 
     <flux:card>
-        <div class="mb-4 flex justify-end">
-            <flux:button wire:click="$refresh" wire:loading.attr="disabled" wire:target="$refresh">
+        <div class="mb-4 flex justify-end gap-2">
+            <flux:button wire:click="$refresh" wire:loading.attr="disabled" wire:target="$refresh" icon="arrow-path">
                 {{ __('Refresh table') }}
             </flux:button>
+            <flux:button wire:click="downloadSelectedQrs" wire:loading.attr="disabled" wire:target="downloadSelectedQrs">
+                {{ __('Download selected QRs') }}
+            </flux:button>
+            <flux:dropdown position="bottom" align="end">
+                <flux:button icon="ellipsis-horizontal" :aria-label="__('Table actions')" />
+                <flux:menu class="w-64">
+                    <flux:menu.submenu :heading="__('Send mail')">
+                        <flux:menu.item wire:click="queueSelectedInvitations" wire:loading.attr="disabled" wire:target="queueSelectedInvitations">
+                            {{ __('Queue selected emails') }}
+                        </flux:menu.item>
+                        <flux:menu.item wire:click="queueSelectedReminders" wire:loading.attr="disabled" wire:target="queueSelectedReminders">
+                            {{ __('Queue membership kit reminders') }}
+                        </flux:menu.item>
+                    </flux:menu.submenu>
+                    <flux:menu.submenu :heading="__('Export options')">
+                        <flux:checkbox.group wire:model.live="exportFields" :label="__('Columns to export')">
+                            @foreach (self::EXPORT_FIELDS as $field)
+                                <flux:checkbox :value="$field" :label="\Illuminate\Support\Str::headline($field)" wire:key="export-field-{{ $field }}" />
+                            @endforeach
+                        </flux:checkbox.group>
+                        <flux:menu.separator />
+                        <flux:menu.item wire:click="export" wire:loading.attr="disabled" wire:target="export">
+                            {{ __('Export selected rows') }}
+                        </flux:menu.item>
+                    </flux:menu.submenu>
+                </flux:menu>
+            </flux:dropdown>
         </div>
 
         <flux:checkbox.group wire:model.live="selected">

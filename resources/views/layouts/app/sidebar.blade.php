@@ -35,6 +35,14 @@
                         @endif
                     </flux:sidebar.group>
                     @if (auth()->user()->isAdmin())
+                        <flux:sidebar.group :heading="__('Logs')" icon="document-text" expandable expanded class="grid">
+                            <flux:sidebar.item :href="route('scan-logs.index')" :current="request()->routeIs('scan-logs.index')" wire:navigate>
+                                {{ __('Scan logs') }}
+                            </flux:sidebar.item>
+                            <flux:sidebar.item :href="route('email-logs.index')" :current="request()->routeIs('email-logs.index')" wire:navigate>
+                                {{ __('Email logs') }}
+                            </flux:sidebar.item>
+                        </flux:sidebar.group>
                         <flux:sidebar.item icon="user-group" :href="route('staff.index')" :current="request()->routeIs('staff.index')" wire:navigate>
                             {{ __('Staff') }}
                         </flux:sidebar.item>

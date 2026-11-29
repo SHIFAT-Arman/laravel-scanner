@@ -123,7 +123,6 @@ new #[Title('Faculty')] class extends Component
 <section class="w-full space-y-6">
     <div>
         <flux:heading size="xl">{{ __('Faculty') }}</flux:heading>
-        <flux:text class="mt-2">{{ __('Faculty attendees are identified from names containing “sir”.') }}</flux:text>
     </div>
 
     <flux:input wire:model.live="search" :label="__('Search faculty')" placeholder="{{ __('Search by name or AIUB ID') }}" />
@@ -136,20 +135,23 @@ new #[Title('Faculty')] class extends Component
                 wire:target="updateReceiptStatus"
                 :disabled="count($selected) === 0"
             >
-                {{ __('Update Receipt Status') }}
+                <span class="flex items-center gap-2">
+                    <span wire:loading wire:target="updateReceiptStatus" class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+                    {{ __('Update Receipt Status') }}
+                </span>
             </flux:button>
         </div>
 
         <flux:checkbox.group wire:model.live="selected">
-            <flux:table class="min-w-[40rem]" :paginate="$this->faculty" bleed>
+            <flux:table class="w-full min-w-[40rem]" :paginate="$this->faculty" bleed>
                 <flux:table.columns>
                     <flux:table.column class="w-12">
                         <flux:checkbox.all :aria-label="__('Select all faculty attendees on this page')" />
                     </flux:table.column>
                     <flux:table.column>{{ __('Name') }}</flux:table.column>
-                    <flux:table.column>{{ __('Receipt') }}</flux:table.column>
+                    <flux:table.column class="w-56">{{ __('Receipt') }}</flux:table.column>
                     @if (auth()->user()->isAdmin())
-                        <flux:table.column></flux:table.column>
+                        <flux:table.column class="w-28"></flux:table.column>
                     @endif
                 </flux:table.columns>
 

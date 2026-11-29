@@ -28,6 +28,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
         ->middleware('admin')
         ->name('attendees.aiub-ids');
 
+    Route::livewire('admin/logs/scan', 'pages::scan-logs')
+        ->middleware('admin')
+        ->name('scan-logs.index');
+
+    Route::livewire('admin/logs/email', 'pages::email-logs')
+        ->middleware('admin')
+        ->name('email-logs.index');
+
     Route::livewire('admin/staff', 'pages::staff')
         ->middleware('admin')
         ->name('staff.index');
