@@ -57,7 +57,8 @@ test('staff can find and receive an attendee by AIUB ID', function () {
         ->test('pages::scanner')
         ->set('uuid', '23-12345-1')
         ->call('lookup')
-        ->assertSet('uuid', $uuid)
+        ->assertSet('uuid', '')
+        ->assertSet('attendeeUuid', $uuid)
         ->assertSeeText('Ada Lovelace')
         ->call('markReceived')
         ->assertSeeText('Received');
@@ -66,6 +67,24 @@ test('staff can find and receive an attendee by AIUB ID', function () {
         'uuid' => $uuid,
         'received' => true,
     ]);
+});
+
+test('staff can find an attendee by the middle part of an AIUB ID', function () {
+    $staff = User::factory()->create(['role' => 'staff']);
+    $uuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        'uuid' => $uuid,
+        'name' => 'Ada Lovelace',
+        'aiub_id' => '23-12345-1',
+    ]);
+
+    Livewire::actingAs($staff)
+        ->test('pages::scanner')
+        ->set('uuid', '12345')
+        ->call('lookup')
+        ->assertSet('uuid', '')
+        ->assertSet('attendeeUuid', $uuid)
+        ->assertSeeText('Ada Lovelace');
 });
 
 test('unknown identifier shows a safe not found state', function () {
@@ -90,7 +109,8 @@ test('camera result can look up an attendee directly', function () {
     Livewire::actingAs($staff)
         ->test('pages::scanner')
         ->call('lookup', $uuid)
-        ->assertSet('uuid', $uuid)
+        ->assertSet('uuid', '')
+        ->assertSet('attendeeUuid', $uuid)
         ->assertSeeText('Grace Hopper');
 });
 

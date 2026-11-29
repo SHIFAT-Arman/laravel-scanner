@@ -213,6 +213,23 @@ test('admin can create an attendee with validated fields', function () {
     ]);
 });
 
+test('blank membership cost is stored as null', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $uuid = (string) Str::uuid();
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('form.uuid', $uuid)
+        ->set('form.name', 'Ada Lovelace')
+        ->call('save')
+        ->assertHasNoErrors();
+
+    $this->assertDatabaseHas('attendees', [
+        'uuid' => $uuid,
+        'membership_cost' => null,
+    ]);
+});
+
 test('duplicate UUIDs and invalid attendee fields are rejected', function () {
     $admin = User::factory()->create(['role' => 'admin']);
     $uuid = (string) Str::uuid();

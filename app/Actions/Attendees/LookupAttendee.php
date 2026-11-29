@@ -18,7 +18,11 @@ class LookupAttendee
 
         return Attendee::query()
             ->select(['uuid', 'received', 'received_at', ...AttendeeDisplaySetting::enabledFields()])
-            ->where(Str::isUuid($identifier) ? 'uuid' : 'aiub_id', $identifier)
+            ->when(
+                Str::isUuid($identifier),
+                fn ($query) => $query->where('uuid', $identifier),
+                fn ($query) => $query->whereLike('aiub_id', "%{$identifier}%"),
+            )
             ->first();
     }
 }
