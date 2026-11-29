@@ -11,12 +11,22 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
     Route::livewire('scanner', 'pages::scanner')->name('scanner');
 
+    Route::livewire('faculty', 'pages::faculty')->name('faculty.index');
+
     Route::get('attendees/{uuid}', AttendeeLookupController::class)
         ->name('attendees.show');
 
     Route::livewire('admin/attendees', 'pages::attendees')
         ->middleware('admin')
         ->name('attendees.index');
+
+    Route::livewire('admin/attendees/import', 'pages::attendees')
+        ->middleware('admin')
+        ->name('attendees.import');
+
+    Route::livewire('admin/attendees/update-aiub-ids', 'pages::attendees')
+        ->middleware('admin')
+        ->name('attendees.aiub-ids');
 
     Route::livewire('admin/staff', 'pages::staff')
         ->middleware('admin')

@@ -23,6 +23,9 @@ use Illuminate\Support\Carbon;
  * @property string|null $invitation_email_status
  * @property Carbon|null $invitation_email_sent_at
  * @property string|null $invitation_email_error
+ * @property string|null $reminder_email_status
+ * @property Carbon|null $reminder_email_sent_at
+ * @property string|null $reminder_email_error
  */
 #[Fillable(['uuid', 'name', 'aiub_id', 'email', 'phone_no', 'gender', 'size', 'dept', 'amount_paid', 'membership_cost'])]
 class Attendee extends Model
@@ -48,6 +51,7 @@ class Attendee extends Model
             'received' => 'boolean',
             'received_at' => 'datetime',
             'invitation_email_sent_at' => 'datetime',
+            'reminder_email_sent_at' => 'datetime',
         ];
     }
 }

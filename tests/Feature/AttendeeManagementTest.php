@@ -2,7 +2,9 @@
 
 use App\Actions\Attendees\GenerateAttendeeQr;
 use App\Jobs\SendMemberOrientationInvitation;
+use App\Jobs\SendMemberOrientationReminder;
 use App\Mail\MemberOrientationInvitation;
+use App\Mail\MemberOrientationReminder;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
@@ -32,6 +34,9 @@ beforeEach(function () {
         $table->string('invitation_email_status')->nullable();
         $table->timestamp('invitation_email_sent_at')->nullable();
         $table->text('invitation_email_error')->nullable();
+        $table->string('reminder_email_status')->nullable();
+        $table->timestamp('reminder_email_sent_at')->nullable();
+        $table->text('reminder_email_error')->nullable();
     });
 });
 
@@ -39,13 +44,38 @@ test('staff cannot access attendee management', function () {
     $staff = User::factory()->create(['role' => 'staff']);
 
     $this->actingAs($staff)->get(route('attendees.index'))->assertForbidden();
+    $this->actingAs($staff)->get(route('attendees.aiub-ids'))->assertForbidden();
+});
+
+test('attendee management routes keep their names, paths, and admin protection', function () {
+    expect(route('attendees.index'))->toEndWith('/admin/attendees')
+        ->and(route('attendees.import'))->toEndWith('/admin/attendees/import')
+        ->and(route('attendees.aiub-ids'))->toEndWith('/admin/attendees/update-aiub-ids');
+
+    $middleware = app('router')->getRoutes()->getByName('attendees.aiub-ids')->gatherMiddleware();
+
+    expect($middleware)->toContain('auth')->toContain('verified')->toContain('admin');
+});
+
+test('attendee submenu routes render only their own section', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+
+    $this->actingAs($admin)->get(route('attendees.index'))
+        ->assertSeeText('Search attendees and manage their details.')
+        ->assertDontSeeText('Update AIUB IDs for existing attendees.');
+    $this->actingAs($admin)->get(route('attendees.import'))
+        ->assertSeeText('Receipt state is not imported.')
+        ->assertDontSeeText('Update AIUB IDs for existing attendees.');
+    $this->actingAs($admin)->get(route('attendees.aiub-ids'))
+        ->assertSeeText('Update AIUB IDs for existing attendees.')
+        ->assertDontSeeText('Receipt state is not imported.');
 });
 
 test('admin can search and filter attendees', function () {
     $admin = User::factory()->create(['role' => 'admin']);
     DB::table('attendees')->insert([
-        ['uuid' => (string) Str::uuid(), 'name' => 'Ada Lovelace', 'received' => true],
-        ['uuid' => (string) Str::uuid(), 'name' => 'Grace Hopper', 'received' => false],
+        ['uuid' => 'uuid-ada', 'name' => 'Ada Lovelace', 'aiub_id' => '23-50945-1', 'received' => true],
+        ['uuid' => 'uuid-grace', 'name' => 'Grace Hopper', 'aiub_id' => '23-12345-1', 'received' => false],
     ]);
 
     Livewire::actingAs($admin)
@@ -53,6 +83,11 @@ test('admin can search and filter attendees', function () {
         ->set('search', 'Ada')
         ->assertSeeText('Ada Lovelace')
         ->assertDontSeeText('Grace Hopper')
+        ->set('search', '50945')
+        ->assertSeeText('Ada Lovelace')
+        ->assertDontSeeText('Grace Hopper')
+        ->set('search', 'uuid-ada')
+        ->assertDontSeeText('Ada Lovelace')
         ->set('search', '')
         ->set('status', 'unreceived')
         ->assertSeeText('Grace Hopper')
@@ -246,9 +281,10 @@ test('admin can delete an attendee', function () {
     $this->assertDatabaseMissing('attendees', ['uuid' => $uuid]);
 });
 
-test('admin can export attendee fields and receipt state', function () {
+test('admin can export selected attendee rows and columns', function () {
     $admin = User::factory()->create(['role' => 'admin']);
     $uuid = (string) Str::uuid();
+    $otherUuid = (string) Str::uuid();
     DB::table('attendees')->insert([
         'uuid' => $uuid,
         'name' => 'Ada Lovelace',
@@ -256,17 +292,40 @@ test('admin can export attendee fields and receipt state', function () {
         'received' => true,
         'received_at' => '2026-11-24 12:00:00',
     ]);
+    DB::table('attendees')->insert([
+        'uuid' => $otherUuid,
+        'name' => 'Grace Hopper',
+        'email' => 'grace@example.com',
+    ]);
     $stream = fopen('php://memory', 'r+');
-    fputcsv($stream, ['uuid', 'name', 'aiub_id', 'email', 'phone_no', 'gender', 'size', 'dept', 'amount_paid', 'membership_cost', 'received', 'received_at'], escape: '');
-    fputcsv($stream, [$uuid, 'Ada Lovelace', null, 'ada@example.com', null, null, null, null, null, null, true, '2026-11-24 12:00:00'], escape: '');
+    fputcsv($stream, ['name', 'email'], escape: '');
+    fputcsv($stream, ['Ada Lovelace', 'ada@example.com'], escape: '');
     rewind($stream);
     $expected = stream_get_contents($stream);
     fclose($stream);
 
     Livewire::actingAs($admin)
         ->test('pages::attendees')
+        ->set('selected', [$uuid])
+        ->set('exportFields', ['name', 'email'])
         ->call('export')
         ->assertFileDownloaded('attendees.csv', $expected, 'text/csv');
+});
+
+test('admin cannot export without selecting rows or columns', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $uuid = (string) Str::uuid();
+    DB::table('attendees')->insert(['uuid' => $uuid]);
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('exportFields', ['name'])
+        ->call('export')
+        ->assertHasErrors('selected')
+        ->set('selected', [$uuid])
+        ->set('exportFields', [])
+        ->call('export')
+        ->assertHasErrors('exportFields');
 });
 
 test('admin can import valid attendees', function () {
@@ -320,6 +379,178 @@ test('duplicate CSV UUIDs reject the entire import', function () {
         ->assertSeeText('duplicates UUID from row 2');
 
     expect(DB::table('attendees')->count())->toBe(0);
+});
+
+test('admin can preview and apply AIUB ID updates without changing other attendee data', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $firstUuid = (string) Str::uuid();
+    $secondUuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        [
+            'uuid' => $firstUuid,
+            'name' => 'Ada Lovelace',
+            'email' => 'ada@example.com',
+            'received' => true,
+            'received_at' => '2026-11-24 12:00:00',
+        ],
+        [
+            'uuid' => $secondUuid,
+            'name' => 'Grace Hopper',
+            'received' => false,
+            'email' => null,
+            'received_at' => null,
+        ],
+    ]);
+    $csv = "name,aiub_id\nada lovelace,25-12345-1\nGrace Hopper,25-54321-1\n";
+
+    $component = Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('aiubCsv', UploadedFile::fake()->createWithContent('aiub-ids.csv', $csv))
+        ->assertHasNoErrors()
+        ->assertSet('aiubPreview.0.status', 'already_received')
+        ->assertSet('aiubPreview.0.uuid', $firstUuid)
+        ->assertSet('aiubPreview.1.status', 'ready');
+
+    $this->assertDatabaseHas('attendees', [
+        'uuid' => $firstUuid,
+        'aiub_id' => null,
+        'received' => true,
+        'email' => 'ada@example.com',
+    ]);
+
+    $component->call('applyAiubImport')->assertHasNoErrors();
+
+    $this->assertDatabaseHas('attendees', [
+        'uuid' => $firstUuid,
+        'aiub_id' => '25-12345-1',
+        'received' => true,
+        'email' => 'ada@example.com',
+    ]);
+    $this->assertDatabaseHas('attendees', [
+        'uuid' => $secondUuid,
+        'aiub_id' => '25-54321-1',
+        'received' => true,
+    ]);
+    expect(DB::table('attendees')->where('uuid', $secondUuid)->value('received_at'))->not->toBeNull();
+});
+
+test('AIUB updates preserve existing receipt timestamps and report no changes', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $uuid = (string) Str::uuid();
+    $receivedAt = '2026-11-24 12:00:00';
+    DB::table('attendees')->insert([
+        'uuid' => $uuid,
+        'name' => 'Ada Lovelace',
+        'aiub_id' => '25-12345-1',
+        'received' => true,
+        'received_at' => $receivedAt,
+    ]);
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('aiubCsv', UploadedFile::fake()->createWithContent('aiub-ids.csv', "name,aiub_id\nAda Lovelace,25-12345-1\n"))
+        ->call('previewAiubImport')
+        ->assertSet('aiubPreview.0.status', 'no_change')
+        ->call('applyAiubImport')
+        ->assertHasNoErrors();
+
+    $this->assertDatabaseHas('attendees', [
+        'uuid' => $uuid,
+        'aiub_id' => '25-12345-1',
+        'received' => true,
+        'received_at' => $receivedAt,
+    ]);
+});
+
+test('admin can update AIUB IDs without changing receipt status', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $uuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        'uuid' => $uuid,
+        'name' => 'Ada Lovelace',
+        'received' => false,
+        'received_at' => null,
+    ]);
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('markAsReceived', false)
+        ->set('aiubCsv', UploadedFile::fake()->createWithContent('aiub-ids.csv', "name,aiub_id\nAda Lovelace,25-12345-1\n"))
+        ->call('previewAiubImport')
+        ->assertSet('aiubPreview.0.planned_received', false)
+        ->call('applyAiubImport')
+        ->assertHasNoErrors();
+
+    $this->assertDatabaseHas('attendees', [
+        'uuid' => $uuid,
+        'aiub_id' => '25-12345-1',
+        'received' => false,
+        'received_at' => null,
+    ]);
+});
+
+test('admin can remove a row from the AIUB preview before applying', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $firstUuid = (string) Str::uuid();
+    $secondUuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        ['uuid' => $firstUuid, 'name' => 'Ada Lovelace'],
+        ['uuid' => $secondUuid, 'name' => 'Grace Hopper'],
+    ]);
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('aiubCsv', UploadedFile::fake()->createWithContent('aiub-ids.csv', "name,aiub_id\nAda Lovelace,25-12345-1\nGrace Hopper,25-54321-1\n"))
+        ->call('previewAiubImport')
+        ->call('removeAiubPreviewRow', 3)
+        ->assertSet('aiubPreview.0.name', 'Ada Lovelace')
+        ->assertCount('aiubPreview', 1)
+        ->call('applyAiubImport')
+        ->assertHasNoErrors();
+
+    $this->assertDatabaseHas('attendees', ['uuid' => $firstUuid, 'aiub_id' => '25-12345-1']);
+    $this->assertDatabaseHas('attendees', ['uuid' => $secondUuid, 'aiub_id' => null]);
+});
+
+test('AIUB ID preview rejects missing and ambiguous names without changing data', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    DB::table('attendees')->insert([
+        ['uuid' => (string) Str::uuid(), 'name' => 'Duplicate Name'],
+        ['uuid' => (string) Str::uuid(), 'name' => 'Duplicate Name'],
+    ]);
+    $csv = "name,aiub_id\nDuplicate Name,25-12345-1\nMissing Name,25-54321-1\n";
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('aiubCsv', UploadedFile::fake()->createWithContent('aiub-ids.csv', $csv))
+        ->call('previewAiubImport')
+        ->assertHasErrors('aiubCsv')
+        ->assertSet('aiubPreview.0.status', 'error')
+        ->assertSet('aiubPreview.1.status', 'error');
+
+    expect(DB::table('attendees')->whereNotNull('aiub_id')->count())->toBe(0);
+});
+
+test('AIUB ID preview rejects duplicate and already assigned IDs without changing data', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $existingUuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        ['uuid' => $existingUuid, 'name' => 'Existing ID', 'aiub_id' => '25-99999-1'],
+        ['uuid' => (string) Str::uuid(), 'name' => 'Ada Lovelace', 'aiub_id' => null],
+        ['uuid' => (string) Str::uuid(), 'name' => 'Grace Hopper', 'aiub_id' => null],
+        ['uuid' => (string) Str::uuid(), 'name' => 'Alan Turing', 'aiub_id' => null],
+    ]);
+    $csv = "name,aiub_id\nAda Lovelace,25-99999-1\nGrace Hopper,25-12345-1\nAlan Turing,25-12345-1\n";
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('aiubCsv', UploadedFile::fake()->createWithContent('aiub-ids.csv', $csv))
+        ->call('previewAiubImport')
+        ->assertHasErrors('aiubCsv')
+        ->assertSeeText('already assigned to another attendee')
+        ->assertSeeText('Duplicate AIUB ID from row 3');
+
+    expect(DB::table('attendees')->where('aiub_id', '25-12345-1')->count())->toBe(0);
 });
 
 test('admin can download one attendee QR', function () {
@@ -510,6 +741,77 @@ test('admin can queue a controlled invitation batch without duplicates', functio
 
     Queue::assertPushed(SendMemberOrientationInvitation::class, 2);
     expect(DB::table('attendees')->where('invitation_email_status', 'queued')->count())->toBe(2);
+});
+
+test('admin can queue receipt reminders only for unreceived attendees', function () {
+    Queue::fake([SendMemberOrientationReminder::class]);
+    $admin = User::factory()->create(['role' => 'admin', 'email' => 'admin@example.com']);
+    $unreceivedUuid = (string) Str::uuid();
+    $receivedUuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        ['uuid' => $unreceivedUuid, 'email' => 'unreceived@example.com', 'received' => false],
+        ['uuid' => $receivedUuid, 'email' => 'received@example.com', 'received' => true],
+    ]);
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('recipientColumn', 'email')
+        ->set('selected', [$unreceivedUuid, $receivedUuid])
+        ->call('queueSelectedReminders')
+        ->assertHasNoErrors();
+
+    Queue::assertPushed(SendMemberOrientationReminder::class, 1);
+    Queue::assertPushed(SendMemberOrientationReminder::class, function (SendMemberOrientationReminder $job) use ($unreceivedUuid): bool {
+        return $job->uuid === $unreceivedUuid && $job->recipientEmail === 'unreceived@example.com';
+    });
+    $this->assertDatabaseHas('attendees', ['uuid' => $unreceivedUuid, 'reminder_email_status' => 'queued']);
+    $this->assertDatabaseHas('attendees', ['uuid' => $receivedUuid, 'reminder_email_status' => null]);
+});
+
+test('kit reminder job does not send after receipt is collected', function () {
+    Mail::fake();
+    $uuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        'uuid' => $uuid,
+        'name' => 'Ada Lovelace',
+        'received' => true,
+        'reminder_email_status' => 'queued',
+    ]);
+
+    (new SendMemberOrientationReminder($uuid, 'member@example.com'))->handle(app(GenerateAttendeeQr::class));
+
+    Mail::assertNothingSent();
+    $this->assertDatabaseHas('attendees', ['uuid' => $uuid, 'reminder_email_status' => 'queued']);
+});
+
+test('kit reminder job sends once and records delivery', function () {
+    Mail::fake();
+    $uuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        'uuid' => $uuid,
+        'name' => 'Ada Lovelace',
+        'received' => false,
+        'reminder_email_status' => 'queued',
+    ]);
+
+    $job = new SendMemberOrientationReminder($uuid, 'member@example.com');
+    $job->handle(app(GenerateAttendeeQr::class));
+    $job->handle(app(GenerateAttendeeQr::class));
+
+    Mail::assertSent(MemberOrientationReminder::class, function (MemberOrientationReminder $mail): bool {
+        $mail->assertSeeInHtml('membership kit');
+        $mail->assertSeeInHtml('Sharing QR is strictly prohibited.');
+        $mail->assertSeeInHtml('background: #fef08a');
+        $mail->assertSeeInHtml('30 November, 2026');
+        $mail->assertSeeInHtml('Annex-9, 1st Floor, AIUB');
+        $mail->assertSeeInHtml('+880 1871-189169');
+        $mail->assertHasSubject('Important Notice: Collection of IEEE AIUB Student Branch Membership Kits');
+        $mail->assertHasAttachedData($mail->qrPng, "{$mail->uuid}.png", ['mime' => 'image/png']);
+
+        return $mail->hasTo('member@example.com');
+    });
+    Mail::assertSentCount(1);
+    $this->assertDatabaseHas('attendees', ['uuid' => $uuid, 'reminder_email_status' => 'sent']);
 });
 
 test('invitation batches are limited to one hundred attendees', function () {

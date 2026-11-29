@@ -2,7 +2,9 @@
 
 use App\Actions\Attendees\GenerateAttendeeQr;
 use App\Jobs\SendMemberOrientationInvitation;
+use App\Jobs\SendMemberOrientationReminder;
 use App\Models\Attendee;
+use App\Models\FacultyAttendee;
 use Flux\Flux;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -22,6 +24,8 @@ new #[Title('Attendees')] class extends Component
 
     private const array FORM_FIELDS = ['uuid', 'name', 'aiub_id', 'email', 'phone_no', 'gender', 'size', 'dept', 'amount_paid', 'membership_cost'];
 
+    private const array AIUB_IMPORT_FIELDS = ['name', 'aiub_id'];
+
     private const array EXPORT_FIELDS = [...self::FORM_FIELDS, 'received', 'received_at'];
 
     private const int MAX_IMPORT_ROWS = 5000;
@@ -38,6 +42,8 @@ new #[Title('Attendees')] class extends Component
 
     public int $perPage = 10;
 
+    public string $section = 'all';
+
     public bool $showForm = false;
 
     public bool $showQr = false;
@@ -50,6 +56,9 @@ new #[Title('Attendees')] class extends Component
     /** @var array<int, string> */
     public array $selected = [];
 
+    /** @var array<int, string> */
+    public array $exportFields = self::EXPORT_FIELDS;
+
     /** @var array<string, mixed>|null */
     public ?array $qrAttendee = null;
 
@@ -57,8 +66,24 @@ new #[Title('Attendees')] class extends Component
 
     public mixed $csv = null;
 
+    public mixed $aiubCsv = null;
+
+    public bool $markAsReceived = true;
+
+    /** @var array<int, array<string, mixed>> */
+    public array $aiubPreview = [];
+
+    /** @var array<int, int> */
+    public array $excludedAiubRows = [];
+
     public function mount(): void
     {
+        $this->section = match (true) {
+            request()->is('admin/attendees') => 'index',
+            request()->is('admin/attendees/import') => 'import',
+            request()->is('admin/attendees/update-aiub-ids') => 'aiub-ids',
+            default => 'all',
+        };
         $this->resetForm();
     }
 
@@ -85,6 +110,31 @@ new #[Title('Attendees')] class extends Component
     public function updatedPerPage(): void
     {
         $this->resetPage();
+    }
+
+    public function updatedMarkAsReceived(): void
+    {
+        if ($this->aiubCsv) {
+            $this->previewAiubImport();
+        }
+    }
+
+    public function updatedAiubCsv(): void
+    {
+        try {
+            $this->previewAiubImport();
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            Flux::toast(variant: 'danger', text: __('CSV upload failed. Choose a valid CSV file and try again.'));
+
+            throw $exception;
+        }
+
+        Flux::toast(
+            variant: $this->getErrorBag()->has('aiubCsv') ? 'danger' : 'success',
+            text: $this->getErrorBag()->has('aiubCsv')
+                ? __('CSV uploaded, but the preview found errors to fix.')
+                : __('CSV uploaded successfully. Preview is ready.'),
+        );
     }
 
     public function create(): void
@@ -135,20 +185,45 @@ new #[Title('Attendees')] class extends Component
         Flux::toast(variant: 'success', text: __('Attendee deleted.'));
     }
 
-    public function export(): StreamedResponse
+    public function addToFaculty(string $uuid): void
     {
         abort_unless(auth()->user()?->isAdmin(), 403);
 
-        return response()->streamDownload(function (): void {
-            $stream = fopen('php://output', 'w');
-            fputcsv($stream, self::EXPORT_FIELDS, escape: '');
+        Attendee::query()->findOrFail($uuid);
+        FacultyAttendee::query()->updateOrCreate(
+            ['attendee_uuid' => $uuid],
+            ['excluded' => false, 'manual' => true],
+        );
 
-            Attendee::query()->orderBy('uuid')->each(function (Attendee $attendee) use ($stream): void {
+        Flux::toast(variant: 'success', text: __('Attendee added to Faculty.'));
+    }
+
+    public function export(): StreamedResponse
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+        $validated = $this->validate([
+            'selected' => ['required', 'array', 'min:1'],
+            'selected.*' => ['required', 'uuid', Rule::exists(Attendee::class, 'uuid')],
+            'exportFields' => ['required', 'array', 'min:1'],
+            'exportFields.*' => ['required', 'string', Rule::in(self::EXPORT_FIELDS)],
+        ]);
+        $selected = array_values(array_unique($validated['selected']));
+        $exportFields = array_values(array_unique($validated['exportFields']));
+
+        return response()->streamDownload(function () use ($selected, $exportFields): void {
+            $stream = fopen('php://output', 'w');
+            fputcsv($stream, $exportFields, escape: '');
+
+            Attendee::query()
+                ->select($exportFields)
+                ->whereIn('uuid', $selected)
+                ->orderBy('uuid')
+                ->each(function (Attendee $attendee) use ($stream, $exportFields): void {
                 fputcsv($stream, array_map(
                     fn (string $field): mixed => $this->csvCell($attendee->{$field}),
-                    self::EXPORT_FIELDS,
+                    $exportFields,
                 ), escape: '');
-            });
+                });
 
             fclose($stream);
         }, 'attendees.csv', ['Content-Type' => 'text/csv']);
@@ -170,7 +245,7 @@ new #[Title('Attendees')] class extends Component
     {
         abort_unless(auth()->user()?->isAdmin(), 403);
         $attendee = Attendee::query()
-            ->select(['uuid', 'name', 'aiub_id', 'size', 'phone_no', 'received', 'received_at', 'invitation_email_status', 'invitation_email_sent_at', 'invitation_email_error'])
+            ->select(['uuid', 'name', 'aiub_id', 'size', 'phone_no', 'received', 'received_at', 'invitation_email_status', 'invitation_email_sent_at', 'invitation_email_error', 'reminder_email_status', 'reminder_email_sent_at', 'reminder_email_error'])
             ->findOrFail($uuid);
 
         $this->qrAttendee = [
@@ -249,6 +324,20 @@ new #[Title('Attendees')] class extends Component
             ]);
     }
 
+    public function resetReminder(string $uuid): void
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        Attendee::query()
+            ->whereKey($uuid)
+            ->whereIn('reminder_email_status', ['queued', 'sent', 'failed'])
+            ->update([
+                'reminder_email_status' => null,
+                'reminder_email_sent_at' => null,
+                'reminder_email_error' => null,
+            ]);
+    }
+
     public function resetReceipt(string $uuid): void
     {
         abort_unless(auth()->user()?->isAdmin(), 403);
@@ -271,6 +360,60 @@ new #[Title('Attendees')] class extends Component
         ]);
 
         $this->dispatchInvitations(array_values(array_unique($validated['selected'])));
+    }
+
+    public function queueSelectedReminders(): void
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+        $validated = $this->validate([
+            'selected' => ['required', 'array', 'min:1', 'max:100'],
+            'selected.*' => ['required', 'uuid', Rule::exists(Attendee::class, 'uuid')],
+        ]);
+        $recipientColumn = $this->validate([
+            'recipientColumn' => ['required', Rule::in(['email', 'outlook_email'])],
+        ])['recipientColumn'];
+        $uuids = array_values(array_unique($validated['selected']));
+        $adminEmail = auth()->user()->email;
+        $memberEmails = config('mail.attendee_dev_mode')
+            ? []
+            : Attendee::query()->whereIn('uuid', $uuids)->pluck($recipientColumn, 'uuid')->all();
+        $queuedUuids = DB::transaction(function () use ($uuids): array {
+            $queuedUuids = [];
+
+            foreach ($uuids as $uuid) {
+                $updated = Attendee::query()
+                    ->whereKey($uuid)
+                    ->where('received', false)
+                    ->where(fn ($query) => $query
+                        ->whereNull('reminder_email_status')
+                        ->orWhere('reminder_email_status', 'failed'))
+                    ->update([
+                        'reminder_email_status' => 'queued',
+                        'reminder_email_sent_at' => null,
+                        'reminder_email_error' => null,
+                    ]);
+
+                if ($updated === 1) {
+                    $queuedUuids[] = $uuid;
+                }
+            }
+
+            return $queuedUuids;
+        });
+
+        foreach ($queuedUuids as $uuid) {
+            SendMemberOrientationReminder::dispatch(
+                $uuid,
+                config('mail.attendee_dev_mode') ? $adminEmail : ($memberEmails[$uuid] ?? ''),
+            );
+        }
+
+        Flux::toast(
+            variant: $queuedUuids === [] ? 'warning' : 'success',
+            text: $queuedUuids === []
+                ? __('No reminders were queued. They may already be queued, sent, or already received.')
+                : trans_choice(':count reminder queued.|:count reminders queued.', count($queuedUuids), ['count' => count($queuedUuids)]),
+        );
     }
 
     public function import(): void
@@ -360,6 +503,121 @@ new #[Title('Attendees')] class extends Component
         Flux::toast(variant: 'success', text: trans_choice(':count attendee imported.|:count attendees imported.', count($rows), ['count' => count($rows)]));
     }
 
+    public function previewAiubImport(): void
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+        $this->resetErrorBag('aiubCsv');
+        $this->validate(['aiubCsv' => ['required', 'file', 'mimes:csv,txt', 'max:2048']]);
+
+        $this->excludedAiubRows = [];
+        ['rows' => $rows, 'errors' => $errors] = $this->parseAiubImport();
+        $this->aiubPreview = $rows;
+
+        foreach ($errors as $error) {
+            $this->addError('aiubCsv', $error);
+        }
+    }
+
+    public function applyAiubImport(): void
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+        $this->resetErrorBag('aiubCsv');
+        $this->validate(['aiubCsv' => ['required', 'file', 'mimes:csv,txt', 'max:2048']]);
+
+        ['rows' => $rows, 'errors' => $errors] = DB::transaction(function (): array {
+            $result = $this->parseAiubImport(lock: true);
+
+            if ($result['errors'] !== [] || $result['rows'] === []) {
+                return $result;
+            }
+
+            foreach ($result['rows'] as $row) {
+                $attendee = Attendee::query()->lockForUpdate()->find($row['uuid']);
+
+                throw_if(
+                    $attendee === null
+                    || $attendee->aiub_id !== $row['current_aiub_id']
+                    || ($this->markAsReceived && $attendee->received !== $row['current_received']),
+                    \RuntimeException::class,
+                    'An attendee changed before the import was applied.',
+                );
+
+                if ($row['status'] === 'no_change') {
+                    continue;
+                }
+
+                $changes = ['aiub_id' => $row['new_aiub_id']];
+
+                if ($this->markAsReceived) {
+                    $changes['received'] = true;
+                    $changes['received_at'] = $attendee->received_at ?? now();
+                }
+
+                $updated = Attendee::query()->whereKey($attendee->uuid)->update($changes);
+
+                throw_if($updated !== 1, \RuntimeException::class, 'An attendee changed before the import was applied.');
+            }
+
+            return $result;
+        });
+        $this->aiubPreview = $rows;
+
+        foreach ($errors as $error) {
+            $this->addError('aiubCsv', $error);
+        }
+
+        if ($errors !== [] || $rows === []) {
+            return;
+        }
+
+        $this->reset(['aiubCsv', 'aiubPreview', 'excludedAiubRows']);
+        $updated = count(array_filter($rows, fn (array $row): bool => in_array($row['status'], ['ready', 'already_received'], true)));
+        $alreadyReceived = count(array_filter($rows, fn (array $row): bool => $row['current_received']));
+        Flux::toast(
+            variant: 'success',
+            text: __($this->markAsReceived
+                ? ':updated attendees updated successfully. :already were already received. No new attendees were created.'
+                : ':updated attendees updated successfully. Receipt status was unchanged. No new attendees were created.', [
+                'updated' => $updated,
+                'already' => $alreadyReceived,
+            ]),
+        );
+    }
+
+    public function removeAiubPreviewRow(int $row): void
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        $this->excludedAiubRows[] = $row;
+        $this->resetErrorBag('aiubCsv');
+        ['rows' => $rows, 'errors' => $errors] = $this->parseAiubImport();
+        $this->aiubPreview = $rows;
+
+        foreach ($errors as $error) {
+            $this->addError('aiubCsv', $error);
+        }
+    }
+
+    public function downloadAiubTemplate(): StreamedResponse
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        return response()->streamDownload(function (): void {
+            $stream = fopen('php://output', 'w');
+            fputcsv($stream, self::AIUB_IMPORT_FIELDS, escape: '');
+            fputcsv($stream, ['Ada Lovelace', '25-12345-1'], escape: '');
+            fputcsv($stream, ['Grace Hopper', '25-54321-1'], escape: '');
+            fclose($stream);
+        }, 'attendee-aiub-ids-template.csv', ['Content-Type' => 'text/csv']);
+    }
+
+    public function cancelAiubImport(): void
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+        $this->reset(['aiubCsv', 'aiubPreview', 'excludedAiubRows']);
+        $this->resetErrorBag('aiubCsv');
+    }
+
     /** @return LengthAwarePaginator<int, Attendee> */
     #[Computed]
     public function attendees(): LengthAwarePaginator
@@ -368,11 +626,11 @@ new #[Title('Attendees')] class extends Component
         $perPage = in_array($this->perPage, [10, 50, 100], true) ? $this->perPage : 10;
 
         return Attendee::query()
-            ->select(['uuid', 'name', 'aiub_id', 'size', 'phone_no', 'received', 'received_at', 'invitation_email_status', 'invitation_email_sent_at', 'invitation_email_error'])
+            ->select(['uuid', 'name', 'aiub_id', 'size', 'phone_no', 'received', 'received_at', 'invitation_email_status', 'invitation_email_sent_at', 'invitation_email_error', 'reminder_email_status', 'reminder_email_sent_at', 'reminder_email_error'])
             ->when($search !== '', fn ($query) => $query->where(
                 fn ($query) => $query
-                    ->whereLike('uuid', "%{$search}%")
-                    ->orWhereLike('name', "%{$search}%"),
+                    ->whereLike('name', "%{$search}%")
+                    ->orWhereLike('aiub_id', "%{$search}%"),
             ))
             ->when($this->status === 'received', fn ($query) => $query->where('received', true))
             ->when($this->status === 'unreceived', fn ($query) => $query->where('received', false))
@@ -428,6 +686,174 @@ new #[Title('Attendees')] class extends Component
             'amount_paid' => ['nullable', 'string', 'max:255'],
             'membership_cost' => ['nullable', 'numeric', 'min:0'],
         ];
+    }
+
+    /**
+     * @return array{rows: array<int, array<string, mixed>>, errors: array<int, string>}
+     */
+    private function parseAiubImport(bool $lock = false): array
+    {
+        $stream = fopen($this->aiubCsv->getRealPath(), 'r');
+        $header = fgetcsv($stream, escape: '');
+
+        if (! is_array($header)) {
+            fclose($stream);
+
+            return ['rows' => [], 'errors' => [__('The AIUB ID CSV file is empty.')]];
+        }
+
+        $header = array_map(fn (string $column): string => strtolower(trim($column, " \t\n\r\0\x0B\xEF\xBB\xBF")), $header);
+        $unsupported = array_diff($header, self::AIUB_IMPORT_FIELDS);
+
+        if ($unsupported !== [] || count($header) !== count(array_unique($header)) || array_diff(self::AIUB_IMPORT_FIELDS, $header) !== []) {
+            fclose($stream);
+
+            return ['rows' => [], 'errors' => [__('The AIUB ID CSV header must contain name and aiub_id once each.')]];
+        }
+
+        $attendees = Attendee::query()
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->get(['uuid', 'name', 'aiub_id', 'received', 'received_at']);
+        $attendeesByName = $attendees
+            ->filter(fn (Attendee $attendee): bool => filled($attendee->name))
+            ->groupBy(fn (Attendee $attendee): string => mb_strtolower(trim($attendee->name)));
+        $uuidsByAiubId = $attendees
+            ->filter(fn (Attendee $attendee): bool => filled($attendee->aiub_id))
+            ->mapWithKeys(fn (Attendee $attendee): array => [$attendee->aiub_id => $attendee->uuid]);
+        $rows = [];
+        $errors = [];
+        $csvNames = [];
+        $csvAiubIds = [];
+        $line = 1;
+
+        while (($values = fgetcsv($stream, escape: '')) !== false) {
+            $line++;
+
+            if (count(array_filter($values, fn ($value): bool => trim((string) $value) !== '')) === 0) {
+                continue;
+            }
+
+            if (in_array($line, $this->excludedAiubRows, true)) {
+                continue;
+            }
+
+            if (count($rows) >= self::MAX_IMPORT_ROWS) {
+                $errors[] = __('CSV files may contain at most :count data rows.', ['count' => self::MAX_IMPORT_ROWS]);
+                break;
+            }
+
+            if (count($values) !== count($header)) {
+                $errors[] = __('Row :row has the wrong number of columns.', ['row' => $line]);
+                $rows[] = [
+                    'row' => $line,
+                    'name' => trim((string) ($values[0] ?? '')) ?: '—',
+                    'uuid' => null,
+                    'current_aiub_id' => null,
+                    'new_aiub_id' => trim((string) ($values[1] ?? '')) ?: '—',
+                    'current_received' => false,
+                    'current_received_at' => null,
+                    'planned_received' => true,
+                    'status' => 'error',
+                    'message' => __('The row has the wrong number of columns.'),
+                ];
+                continue;
+            }
+
+            $row = array_map(fn (string $value): ?string => trim($value) === '' ? null : trim($value), array_combine($header, $values));
+            $validator = Validator::make($row, [
+                'name' => ['required', 'string', 'max:255'],
+                'aiub_id' => ['required', 'string', 'max:255'],
+            ]);
+
+            if ($validator->fails()) {
+                $errors[] = __('Row :row: :errors', ['row' => $line, 'errors' => $validator->errors()->first()]);
+                $rows[] = [
+                    'row' => $line,
+                    'name' => $row['name'] ?? '—',
+                    'uuid' => null,
+                    'current_aiub_id' => null,
+                    'new_aiub_id' => $row['aiub_id'] ?? '—',
+                    'current_received' => false,
+                    'current_received_at' => null,
+                    'planned_received' => true,
+                    'status' => 'error',
+                    'message' => $validator->errors()->first(),
+                ];
+                continue;
+            }
+
+            $name = $row['name'];
+            $aiubId = $row['aiub_id'];
+            $nameKey = mb_strtolower($name);
+            $preview = [
+                'row' => $line,
+                'name' => $name,
+                'uuid' => null,
+                'current_aiub_id' => null,
+                'new_aiub_id' => $aiubId,
+                'current_received' => false,
+                'current_received_at' => null,
+                'planned_received' => true,
+                'status' => 'ready',
+                'message' => null,
+            ];
+
+            if (isset($csvNames[$nameKey])) {
+                $preview['status'] = 'error';
+                $preview['message'] = __('Duplicate name from row :row.', ['row' => $csvNames[$nameKey]]);
+            } else {
+                $csvNames[$nameKey] = $line;
+            }
+
+            if (isset($csvAiubIds[$aiubId])) {
+                $preview['status'] = 'error';
+                $preview['message'] = __('Duplicate AIUB ID from row :row.', ['row' => $csvAiubIds[$aiubId]]);
+            } else {
+                $csvAiubIds[$aiubId] = $line;
+            }
+
+            $matches = $attendeesByName->get($nameKey, collect());
+
+            if ($matches->count() === 0) {
+                $preview['status'] = 'error';
+                $preview['message'] = __('No attendee exists with this name.');
+            } elseif ($matches->count() > 1) {
+                $preview['status'] = 'error';
+                $preview['message'] = __('This name matches multiple attendees.');
+            } else {
+                $attendee = $matches->first();
+                $preview['uuid'] = $attendee->uuid;
+                $preview['current_aiub_id'] = $attendee->aiub_id;
+                $preview['current_received'] = $attendee->received;
+                $preview['current_received_at'] = $attendee->received_at?->toDateTimeString();
+                $preview['planned_received'] = $this->markAsReceived ? true : $attendee->received;
+
+                if (isset($uuidsByAiubId[$aiubId]) && $uuidsByAiubId[$aiubId] !== $attendee->uuid) {
+                    $preview['status'] = 'error';
+                    $preview['message'] = __('This AIUB ID is already assigned to another attendee.');
+                }
+
+                if ($preview['status'] !== 'error') {
+                    $preview['status'] = $attendee->aiub_id === $aiubId && (! $this->markAsReceived || $attendee->received)
+                        ? 'no_change'
+                        : ($this->markAsReceived && $attendee->received ? 'already_received' : 'ready');
+                }
+            }
+
+            if ($preview['status'] === 'error') {
+                $errors[] = __('Row :row: :message', ['row' => $line, 'message' => $preview['message']]);
+            }
+
+            $rows[] = $preview;
+        }
+
+        fclose($stream);
+
+        if ($rows === [] && $errors === []) {
+            $errors[] = __('The AIUB ID CSV file has no data rows.');
+        }
+
+        return ['rows' => $rows, 'errors' => $errors];
     }
 
     private function csvCell(mixed $value): mixed
@@ -502,30 +928,51 @@ new #[Title('Attendees')] class extends Component
 };
 ?>
 
-<section class="w-full space-y-6">
-    <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+<section class="w-full min-w-0 space-y-6">
+    @if (in_array($section, ['index', 'all'], true))
+    <div class="grid gap-4 lg:grid-cols-[minmax(14rem,1fr)_minmax(0,2fr)] lg:items-end">
+        <div class="min-w-0">
             <flux:heading size="xl">{{ __('Attendees') }}</flux:heading>
             <flux:text class="mt-2">{{ __('Search attendees and manage their details.') }}</flux:text>
         </div>
 
-        <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-end">
-            <flux:select wire:model="recipientColumn" :label="__('Invitation email')" class="w-full sm:w-48">
+        <div class="flex w-full min-w-0 flex-wrap items-end justify-end gap-2">
+            <flux:select wire:model="recipientColumn" :label="__('Invitation email')" class="w-full shrink-0 sm:w-52">
                 <flux:select.option value="email">{{ __('Email') }}</flux:select.option>
                 <flux:select.option value="outlook_email">{{ __('Outlook email') }}</flux:select.option>
             </flux:select>
-            <flux:button class="w-full sm:w-auto" wire:click="downloadSelectedQrs" wire:loading.attr="disabled" wire:target="downloadSelectedQrs">
+            <flux:button class="w-full shrink-0 sm:w-auto" wire:click="downloadSelectedQrs" wire:loading.attr="disabled" wire:target="downloadSelectedQrs">
                 {{ __('Download selected QRs') }}
             </flux:button>
-            <flux:button class="w-full sm:w-auto" wire:click="queueSelectedInvitations" wire:loading.attr="disabled" wire:target="queueSelectedInvitations">
+            <flux:button class="w-full shrink-0 sm:w-auto" wire:click="queueSelectedInvitations" wire:loading.attr="disabled" wire:target="queueSelectedInvitations">
                 {{ __('Queue selected emails') }}
             </flux:button>
-            <flux:button class="w-full sm:w-auto" wire:click="export">{{ __('Export CSV') }}</flux:button>
-            <flux:button class="w-full sm:w-auto" variant="primary" wire:click="create">{{ __('Add attendee') }}</flux:button>
+            <flux:button class="w-full shrink-0 sm:w-auto" wire:click="queueSelectedReminders" wire:loading.attr="disabled" wire:target="queueSelectedReminders">
+                {{ __('Queue membership kit reminders') }}
+            </flux:button>
+            <flux:dropdown>
+                <flux:button icon-trailing="chevron-down" class="w-full shrink-0 sm:w-auto">
+                    {{ __('Export options') }}
+                </flux:button>
+                <flux:menu class="w-64">
+                    <flux:checkbox.group wire:model.live="exportFields" :label="__('Columns to export')">
+                        @foreach (self::EXPORT_FIELDS as $field)
+                            <flux:checkbox :value="$field" :label="\Illuminate\Support\Str::headline($field)" wire:key="export-field-{{ $field }}" />
+                        @endforeach
+                    </flux:checkbox.group>
+                    <flux:menu.separator />
+                    <flux:menu.item wire:click="export" wire:loading.attr="disabled" wire:target="export">
+                        {{ __('Export selected rows') }}
+                    </flux:menu.item>
+                </flux:menu>
+            </flux:dropdown>
+            <flux:button class="w-full shrink-0 sm:w-auto" variant="primary" wire:click="create">{{ __('Add attendee') }}</flux:button>
         </div>
     </div>
+    @endif
 
-    <flux:card class="space-y-4">
+    @if (in_array($section, ['import', 'all'], true))
+        <flux:card class="space-y-4">
         <div>
             <flux:heading size="lg">{{ __('Import CSV') }}</flux:heading>
             <flux:text class="mt-1">{{ __('Up to 5,000 rows. Existing or repeated UUIDs reject the entire import. Receipt state is not imported.') }}</flux:text>
@@ -543,21 +990,129 @@ new #[Title('Attendees')] class extends Component
                 @endforeach
             </ul>
         @endif
-    </flux:card>
+        </flux:card>
+    @endif
 
-    <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-[1fr_12rem_12rem_10rem_auto]">
-        <flux:input wire:model.live.debounce.300ms="search" :label="__('Search')" :placeholder="__('UUID or name')" />
-        <flux:select wire:model.live="status" :label="__('Receipt status')">
+    @if (in_array($section, ['aiub-ids', 'all'], true))
+        <flux:card class="space-y-4">
+        <div>
+            <flux:heading size="lg">{{ __('Update AIUB IDs') }}</flux:heading>
+            <flux:text class="mt-1">{{ __('Update AIUB IDs for existing attendees. Names must match exactly; no attendees are created.') }}</flux:text>
+            <flux:text class="mt-1">{{ __('Keep one attendee per row, do not change the column names, and fix duplicate or ambiguous names before applying.') }}</flux:text>
+        </div>
+
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <flux:input wire:model="aiubCsv" type="file" accept=".csv,text/csv" :label="__('AIUB ID CSV file')" />
+            <div class="flex min-h-10 items-center sm:self-end">
+                <flux:checkbox wire:model="markAsReceived" :label="__('Also mark matched attendees as received')" />
+            </div>
+            <flux:button wire:click="downloadAiubTemplate">{{ __('Download template') }}</flux:button>
+        </div>
+
+        <div wire:loading wire:target="aiubCsv" class="flex items-center gap-2 text-sm text-zinc-600 dark:text-zinc-300" role="status" aria-live="polite">
+            <span class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+            {{ __('Uploading CSV...') }}
+        </div>
+
+        @if ($errors->has('aiubCsv'))
+            <ul class="list-disc space-y-1 pl-5 text-sm text-red-600 dark:text-red-400">
+                @foreach ($errors->get('aiubCsv') as $error)
+                    <li>{{ $error }}</li>
+                @endforeach
+            </ul>
+        @endif
+
+        @if ($aiubPreview !== [])
+            <div class="grid gap-2 text-sm sm:grid-cols-4" aria-live="polite">
+                <span>{{ __('Total rows: :count', ['count' => count($aiubPreview)]) }}</span>
+                <span>{{ __('Ready: :count', ['count' => count(array_filter($aiubPreview, fn (array $row): bool => $row['status'] === 'ready'))]) }}</span>
+                <span>{{ __('Already received: :count', ['count' => count(array_filter($aiubPreview, fn (array $row): bool => $row['status'] === 'already_received'))]) }}</span>
+                <span>{{ __('Errors: :count', ['count' => count($errors->get('aiubCsv'))]) }}</span>
+            </div>
+            <div class="overflow-x-auto rounded-lg ring-1 ring-zinc-200 dark:ring-zinc-700">
+                <table class="min-w-full divide-y divide-zinc-200 text-sm dark:divide-zinc-700">
+                    <caption class="sr-only">{{ __('AIUB ID import preview') }}</caption>
+                    <thead class="bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-100">
+                        <tr>
+                            <th scope="col" class="px-3 py-2 text-left font-medium">{{ __('Row') }}</th>
+                            <th scope="col" class="px-3 py-2 text-left font-medium">{{ __('Name') }}</th>
+                            <th scope="col" class="px-3 py-2 text-left font-medium">{{ __('UUID') }}</th>
+                            <th scope="col" class="px-3 py-2 text-left font-medium">{{ __('Current AIUB ID') }}</th>
+                            <th scope="col" class="px-3 py-2 text-left font-medium">{{ __('New AIUB ID') }}</th>
+                            <th scope="col" class="px-3 py-2 text-left font-medium">{{ __('Receipt') }}</th>
+                            <th scope="col" class="px-3 py-2 text-left font-medium">{{ __('Status') }}</th>
+                            <th scope="col" class="px-3 py-2 text-left font-medium">{{ __('Action') }}</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-zinc-200 dark:divide-zinc-700">
+                        @foreach ($aiubPreview as $preview)
+                            <tr wire:key="aiub-preview-{{ $preview['row'] }}">
+                                <td class="whitespace-nowrap px-3 py-2">{{ $preview['row'] }}</td>
+                                <td class="px-3 py-2">{{ $preview['name'] }}</td>
+                                <td class="whitespace-nowrap px-3 py-2 font-mono text-xs">{{ $preview['uuid'] ?: '—' }}</td>
+                                <td class="px-3 py-2">{{ $preview['current_aiub_id'] ?: '—' }}</td>
+                                <td class="px-3 py-2">{{ $preview['new_aiub_id'] }}</td>
+                                <td class="px-3 py-2">
+                                    {{ $preview['current_received'] ? __('Received') : __('Unreceived') }}
+                                    →
+                                    {{ $preview['planned_received'] ? __('Received') : __('Unreceived') }}
+                                </td>
+                                <td class="px-3 py-2">
+                                    <div class="flex flex-col gap-1">
+                                        <flux:badge size="sm" :color="in_array($preview['status'], ['ready', 'already_received', 'no_change'], true) ? 'green' : 'red'">
+                                            {{ match ($preview['status']) {
+                                                'already_received' => __('Already received'),
+                                                'no_change' => __('No change'),
+                                                'error' => __('Error'),
+                                                default => __('Ready'),
+                                            } }}
+                                        </flux:badge>
+                                        @if ($preview['message'])
+                                            <span class="text-xs text-red-600 dark:text-red-400">{{ $preview['message'] }}</span>
+                                        @endif
+                                    </div>
+                                </td>
+                                <td class="px-3 py-2">
+                                    <flux:button size="sm" wire:click="removeAiubPreviewRow({{ $preview['row'] }})">
+                                        {{ __('Remove') }}
+                                    </flux:button>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="flex flex-wrap justify-end gap-2">
+                <flux:button wire:click="cancelAiubImport">{{ __('Cancel') }}</flux:button>
+                @if (! $errors->has('aiubCsv'))
+                    <flux:button variant="primary" wire:click="applyAiubImport" wire:loading.attr="disabled" wire:target="applyAiubImport">
+                        <span wire:loading.remove wire:target="applyAiubImport">{{ __('Apply :count changes', ['count' => count(array_filter($aiubPreview, fn (array $row): bool => in_array($row['status'], ['ready', 'already_received'], true)))]) }}</span>
+                        <span wire:loading wire:target="applyAiubImport" class="flex items-center gap-2">
+                            <span class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+                            {{ __('Applying...') }}
+                        </span>
+                    </flux:button>
+                @endif
+            </div>
+        @endif
+        </flux:card>
+    @endif
+
+    @if (in_array($section, ['index', 'all'], true))
+    <div class="flex flex-wrap items-end gap-4">
+        <flux:input wire:model.live.debounce.300ms="search" :label="__('Search')" :placeholder="__('AIUB ID or name')" class="min-w-64 flex-1" />
+        <flux:select wire:model.live="status" :label="__('Receipt status')" class="w-full sm:w-52">
             <flux:select.option value="all">{{ __('All') }}</flux:select.option>
             <flux:select.option value="received">{{ __('Received') }}</flux:select.option>
             <flux:select.option value="unreceived">{{ __('Unreceived') }}</flux:select.option>
         </flux:select>
-        <flux:select wire:model.live="emailStatus" :label="__('Email status')">
+        <flux:select wire:model.live="emailStatus" :label="__('Email status')" class="w-full sm:w-52">
             <flux:select.option value="all">{{ __('All') }}</flux:select.option>
             <flux:select.option value="sent">{{ __('Sent') }}</flux:select.option>
             <flux:select.option value="failed">{{ __('Failed') }}</flux:select.option>
         </flux:select>
-        <flux:select wire:model.live="perPage" :label="__('Rows per page')">
+        <flux:select wire:model.live="perPage" :label="__('Rows per page')" class="w-full sm:w-40">
             <flux:select.option value="10">10</flux:select.option>
             <flux:select.option value="50">50</flux:select.option>
             <flux:select.option value="100">100</flux:select.option>
@@ -587,18 +1142,18 @@ new #[Title('Attendees')] class extends Component
         </div>
 
         <flux:checkbox.group wire:model.live="selected">
-        <flux:table :paginate="$this->attendees" bleed>
+        <flux:table class="min-w-[72rem]" :paginate="$this->attendees" bleed>
             <flux:table.columns>
-                <flux:table.column>
+                <flux:table.column class="w-12">
                     <flux:checkbox.all :aria-label="__('Select all attendees on this page')" />
                 </flux:table.column>
-                <flux:table.column>{{ __('Attendee') }}</flux:table.column>
-                <flux:table.column>{{ __('AIUB ID') }}</flux:table.column>
-                <flux:table.column>{{ __('T-shirt size') }}</flux:table.column>
-                <flux:table.column>{{ __('Phone number') }}</flux:table.column>
-                <flux:table.column>{{ __('Receipt') }}</flux:table.column>
-                <flux:table.column>{{ __('Email') }}</flux:table.column>
-                <flux:table.column align="end">{{ __('Actions') }}</flux:table.column>
+                <flux:table.column class="w-64">{{ __('Attendee') }}</flux:table.column>
+                <flux:table.column class="w-32">{{ __('AIUB ID') }}</flux:table.column>
+                <flux:table.column class="w-24">{{ __('T-shirt size') }}</flux:table.column>
+                <flux:table.column class="w-40">{{ __('Phone number') }}</flux:table.column>
+                <flux:table.column class="w-56">{{ __('Receipt') }}</flux:table.column>
+                <flux:table.column class="w-56">{{ __('Email') }}</flux:table.column>
+                <flux:table.column class="w-28" align="end">{{ __('Actions') }}</flux:table.column>
             </flux:table.columns>
 
             <flux:table.rows>
@@ -617,7 +1172,7 @@ new #[Title('Attendees')] class extends Component
                         <flux:table.cell>{{ $attendee->size ?: '—' }}</flux:table.cell>
                         <flux:table.cell>{{ $attendee->phone_no ?: '—' }}</flux:table.cell>
                         <flux:table.cell>
-                            <div class="flex flex-col gap-1">
+                            <div class="flex flex-col items-start gap-1">
                                 <flux:badge size="sm" :color="$attendee->received ? 'green' : 'zinc'">
                                     {{ $attendee->received ? __('Received') : __('Unreceived') }}
                                 </flux:badge>
@@ -625,7 +1180,7 @@ new #[Title('Attendees')] class extends Component
                                     <span class="text-xs text-zinc-500 dark:text-zinc-400">{{ $attendee->received_at->toDayDateTimeString() }}</span>
                                 @endif
                                 @if ($attendee->received)
-                                    <flux:button size="sm" wire:click="resetReceipt(@js($attendee->uuid))" wire:confirm="{{ __('Reset this attendee to unreceived?') }}">
+                                        <flux:button size="sm" class="w-fit" wire:click="resetReceipt(@js($attendee->uuid))" wire:confirm="{{ __('Reset this attendee to unreceived?') }}">
                                         {{ __('Reset') }}
                                     </flux:button>
                                 @endif
@@ -633,30 +1188,56 @@ new #[Title('Attendees')] class extends Component
                         </flux:table.cell>
                         <flux:table.cell>
                             @if ($attendee->invitation_email_status)
-                                <div class="flex flex-col gap-1">
+                                <div class="flex flex-col items-start gap-1">
                                     <flux:badge size="sm" :color="match ($attendee->invitation_email_status) { 'sent' => 'green', 'failed' => 'red', default => 'amber' }">
                                         {{ __(ucfirst($attendee->invitation_email_status)) }}
                                     </flux:badge>
                                     @if (in_array($attendee->invitation_email_status, ['queued', 'sent', 'failed'], true))
-                                        <flux:button size="sm" wire:click="resetInvitation(@js($attendee->uuid))" wire:confirm="{{ __('Reset this email to not queued?') }}">
+                                        <flux:button size="sm" class="w-fit" wire:click="resetInvitation(@js($attendee->uuid))" wire:confirm="{{ __('Reset this email to not queued?') }}">
                                             {{ __('Reset') }}
                                         </flux:button>
                                     @endif
                                     @if ($attendee->invitation_email_error)
-                                        <span class="max-w-48 truncate text-xs text-red-600 dark:text-red-400" title="{{ $attendee->invitation_email_error }}">{{ $attendee->invitation_email_error }}</span>
+                                        <span class="block max-w-40 truncate text-xs text-red-600 dark:text-red-400" title="{{ $attendee->invitation_email_error }}">
+                                            {{ __('Delivery error') }}
+                                        </span>
                                     @endif
                                 </div>
                             @else
                                 <span class="text-zinc-500">—</span>
                             @endif
+                            <div class="mt-2 flex flex-col items-start gap-1">
+                                <span class="text-xs text-zinc-500 dark:text-zinc-400">{{ __('Reminder') }}</span>
+                                @if ($attendee->reminder_email_status)
+                                    <flux:badge size="sm" :color="match ($attendee->reminder_email_status) { 'sent' => 'green', 'failed' => 'red', default => 'amber' }">
+                                        {{ __(ucfirst($attendee->reminder_email_status)) }}
+                                    </flux:badge>
+                                    @if (in_array($attendee->reminder_email_status, ['queued', 'sent', 'failed'], true))
+                                        <flux:button size="sm" class="w-fit" wire:click="resetReminder(@js($attendee->uuid))" wire:confirm="{{ __('Reset this reminder to not queued?') }}">
+                                            {{ __('Reset') }}
+                                        </flux:button>
+                                    @endif
+                                    @if ($attendee->reminder_email_error)
+                                        <span class="block max-w-40 truncate text-xs text-red-600 dark:text-red-400" title="{{ $attendee->reminder_email_error }}">
+                                            {{ __('Delivery error') }}
+                                        </span>
+                                    @endif
+                                @else
+                                    <span class="text-zinc-500">—</span>
+                                @endif
+                            </div>
                         </flux:table.cell>
                         <flux:table.cell align="end">
-                            <div class="flex justify-end gap-2">
+                            <div class="flex min-w-max items-center justify-end gap-2">
                                 <flux:button size="sm" wire:click="previewQr(@js($attendee->uuid))">{{ __('View QR') }}</flux:button>
-                                <flux:button size="sm" wire:click="edit(@js($attendee->uuid))">{{ __('Edit') }}</flux:button>
-                                <flux:button size="sm" variant="danger" wire:click="delete(@js($attendee->uuid))" wire:confirm="{{ __('Delete this attendee?') }}">
-                                    {{ __('Delete') }}
-                                </flux:button>
+                                <flux:dropdown position="bottom" align="end">
+                                    <flux:button size="sm" icon="ellipsis-horizontal" :aria-label="__('More actions for :name', ['name' => $attendee->name ?: $attendee->uuid])" />
+                                    <flux:menu>
+                                        <flux:menu.item icon="pencil" wire:click="edit(@js($attendee->uuid))">{{ __('Edit') }}</flux:menu.item>
+                                        <flux:menu.item icon="user-plus" wire:click="addToFaculty(@js($attendee->uuid))">{{ __('Add to faculty') }}</flux:menu.item>
+                                        <flux:menu.item icon="trash" variant="danger" wire:click="delete(@js($attendee->uuid))" wire:confirm="{{ __('Delete this attendee?') }}">{{ __('Delete') }}</flux:menu.item>
+                                    </flux:menu>
+                                </flux:dropdown>
                             </div>
                         </flux:table.cell>
                     </flux:table.row>
@@ -675,6 +1256,7 @@ new #[Title('Attendees')] class extends Component
         </div>
         <flux:error name="selected" />
     </flux:card>
+    @endif
 
     <flux:modal wire:model="showQr" variant="flyout" position="right" class="w-full md:w-[28rem]">
         @if ($qrAttendee && $qrImage)

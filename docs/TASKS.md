@@ -212,6 +212,24 @@ Source: [PLAN.md](./PLAN.md)
 
 **Likely files:** import/export actions, Admin UI, validation, tests.
 
+### Task 10a: Preview and apply AIUB ID updates by existing name
+
+**Depends on:** Task 10
+
+**Do:** Add a separate Admin-only CSV flow for files containing `name,aiub_id`. Parse and validate the file without writing, then show a preview of each name-to-attendee match and the current/new AIUB ID. Apply changes only after explicit confirmation, updating only `aiub_id` in one all-or-nothing transaction. Keep the existing UUID-based attendee creation import unchanged.
+
+**Acceptance criteria:**
+
+- [ ] Preview performs no database writes.
+- [ ] Preview shows the CSV row, matched attendee UUID, current AIUB ID, new AIUB ID, and any error state.
+- [ ] Missing names, ambiguous duplicate names, duplicate CSV names, duplicate AIUB IDs, and AIUB IDs already assigned to another attendee reject the import.
+- [ ] Confirmation updates only `aiub_id` and preserves UUID, receipt state, email state, and all other attendee fields.
+- [ ] Invalid rows prevent every update from being applied.
+
+**Verification:** Feature tests cover preview-only behavior, successful confirmation, preservation of existing fields, each matching conflict, rollback, and continued operation of the existing UUID-based import. Browser and Playwright tests are intentionally excluded.
+
+**Likely files:** `resources/views/pages/⚡attendees.blade.php`, `tests/Feature/AttendeeManagementTest.php`.
+
 ### Checkpoint: Admin data
 
 - [ ] Admin can manage attendee records and safely import/export them.

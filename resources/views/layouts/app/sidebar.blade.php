@@ -18,10 +18,23 @@
                     <flux:sidebar.item icon="qr-code" :href="route('scanner')" :current="request()->routeIs('scanner')" wire:navigate>
                         {{ __('Scanner') }}
                     </flux:sidebar.item>
-                    @if (auth()->user()->isAdmin())
-                        <flux:sidebar.item icon="users" :href="route('attendees.index')" :current="request()->routeIs('attendees.index')" wire:navigate>
-                            {{ __('Attendees') }}
+                    <flux:sidebar.group :heading="__('Attendees')" icon="users" expandable expanded class="grid">
+                        <flux:sidebar.item :href="route('faculty.index')" :current="request()->routeIs('faculty.index')" wire:navigate>
+                            {{ __('Faculty') }}
                         </flux:sidebar.item>
+                        @if (auth()->user()->isAdmin())
+                            <flux:sidebar.item :href="route('attendees.index')" :current="request()->routeIs('attendees.index')" wire:navigate>
+                                {{ __('All attendees') }}
+                            </flux:sidebar.item>
+                            <flux:sidebar.item :href="route('attendees.import')" :current="request()->routeIs('attendees.import')" wire:navigate>
+                                {{ __('Import CSV') }}
+                            </flux:sidebar.item>
+                            <flux:sidebar.item :href="route('attendees.aiub-ids')" :current="request()->routeIs('attendees.aiub-ids')" wire:navigate>
+                                {{ __('Update AIUB IDs') }}
+                            </flux:sidebar.item>
+                        @endif
+                    </flux:sidebar.group>
+                    @if (auth()->user()->isAdmin())
                         <flux:sidebar.item icon="user-group" :href="route('staff.index')" :current="request()->routeIs('staff.index')" wire:navigate>
                             {{ __('Staff') }}
                         </flux:sidebar.item>
