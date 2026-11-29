@@ -3,7 +3,9 @@
 use App\Actions\Attendees\LookupAttendee;
 use App\Actions\Attendees\MarkAttendeeReceived;
 use App\Models\AttendeeDisplaySetting;
+use App\Models\ScanLog;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
 use Livewire\Attributes\Title;
 use Livewire\Component;
 
@@ -20,8 +22,11 @@ new #[Title('Scanner')] class extends Component
 
     public ?string $receivedAt = null;
 
+    public ?int $scanLogId = null;
+
     public function lookup(LookupAttendee $lookupAttendee, ?string $scannedUuid = null): void
     {
+        $isQrScan = $scannedUuid !== null;
         $this->uuid = trim($scannedUuid ?? $this->uuid);
         $attendee = $lookupAttendee->handle($this->uuid);
         $this->uuid = $attendee?->uuid ?? $this->uuid;
@@ -29,6 +34,23 @@ new #[Title('Scanner')] class extends Component
         $this->notFound = $attendee === null;
         $this->receiptStatus = $attendee?->received ? 'already' : null;
         $this->receivedAt = $attendee?->received_at?->toDayDateTimeString();
+
+        if (! $isQrScan) {
+            $this->scanLogId = null;
+
+            return;
+        }
+
+        $this->scanLogId = ScanLog::query()->create([
+            'user_id' => auth()->id(),
+            'attendee_uuid' => $attendee?->uuid,
+            'attendee_name' => $attendee?->name,
+            'source' => ScanLog::SOURCE_QR,
+            'outcome' => $attendee
+                ? ($attendee->received ? ScanLog::OUTCOME_ALREADY_RECEIVED : ScanLog::OUTCOME_FOUND_UNRECEIVED)
+                : (Str::isUuid($this->uuid) ? ScanLog::OUTCOME_NOT_FOUND : ScanLog::OUTCOME_INVALID),
+            'scanned_at' => now(),
+        ])->id;
     }
 
     public function markReceived(MarkAttendeeReceived $markAttendeeReceived): void
@@ -36,6 +58,10 @@ new #[Title('Scanner')] class extends Component
         $result = $markAttendeeReceived->handle($this->uuid);
 
         if ($result === null) {
+            if ($this->scanLogId !== null) {
+                ScanLog::query()->whereKey($this->scanLogId)->update(['outcome' => ScanLog::OUTCOME_NOT_FOUND]);
+            }
+
             $this->attendee = null;
             $this->notFound = true;
 
@@ -44,6 +70,14 @@ new #[Title('Scanner')] class extends Component
 
         $this->receiptStatus = $result['received_now'] ? 'received' : 'already';
         $this->receivedAt = $result['received_at']?->toDayDateTimeString();
+
+        if ($this->scanLogId !== null) {
+            ScanLog::query()->whereKey($this->scanLogId)->update([
+                'outcome' => $result['received_now']
+                    ? ScanLog::OUTCOME_RECEIVED_NOW
+                    : ScanLog::OUTCOME_ALREADY_RECEIVED,
+            ]);
+        }
     }
 };
 ?>
