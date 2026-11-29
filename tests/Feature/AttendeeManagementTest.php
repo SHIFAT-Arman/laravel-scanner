@@ -743,6 +743,37 @@ test('admin can queue a controlled invitation batch without duplicates', functio
     expect(DB::table('attendees')->where('invitation_email_status', 'queued')->count())->toBe(2);
 });
 
+test('changing attendee table filters clears selected rows', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $uuid = (string) Str::uuid();
+    DB::table('attendees')->insert(['uuid' => $uuid, 'name' => 'Ada Lovelace']);
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('selected', [$uuid])
+        ->set('search', 'Ada')
+        ->assertSet('selected', []);
+});
+
+test('attendee selection only keeps rows on the current page', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $pageUuid = '00000000-0000-0000-0000-000000000001';
+    $hiddenUuid = '00000000-0000-0000-0000-000000000002';
+    DB::table('attendees')->insert([
+        ['uuid' => $pageUuid, 'name' => 'Ada Lovelace'],
+        ['uuid' => $hiddenUuid, 'name' => 'Zelda Hopper'],
+        ...collect(range(1, 9))->map(fn (int $index): array => [
+            'uuid' => sprintf('00000000-0000-0000-0000-0000000000%02d', $index + 2),
+            'name' => "Middle {$index}",
+        ])->all(),
+    ]);
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('selected', [$pageUuid, $hiddenUuid])
+        ->assertSet('selected', [$pageUuid]);
+});
+
 test('admin can queue receipt reminders only for unreceived attendees', function () {
     Queue::fake([SendMemberOrientationReminder::class]);
     $admin = User::factory()->create(['role' => 'admin', 'email' => 'admin@example.com']);

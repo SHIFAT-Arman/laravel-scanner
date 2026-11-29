@@ -90,26 +90,37 @@ new #[Title('Attendees')] class extends Component
     public function updatedSearch(): void
     {
         $this->resetPage();
+        $this->reset('selected');
     }
 
     public function updatedStatus(): void
     {
         $this->resetPage();
+        $this->reset('selected');
     }
 
     public function updatedEmailStatus(): void
     {
         $this->resetPage();
+        $this->reset('selected');
     }
 
     public function updatedRowFilter(): void
     {
         $this->resetPage();
+        $this->reset('selected');
     }
 
     public function updatedPerPage(): void
     {
         $this->resetPage();
+        $this->reset('selected');
+    }
+
+    public function updatedSelected(): void
+    {
+        $pageUuids = $this->attendees->pluck('uuid')->all();
+        $this->selected = array_values(array_intersect($this->selected, $pageUuids));
     }
 
     public function updatedMarkAsReceived(): void
