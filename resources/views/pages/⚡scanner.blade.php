@@ -13,6 +13,8 @@ new #[Title('Scanner')] class extends Component
 {
     public string $uuid = '';
 
+    public ?string $attendeeUuid = null;
+
     /** @var array<string, mixed>|null */
     public ?array $attendee = null;
 
@@ -28,8 +30,11 @@ new #[Title('Scanner')] class extends Component
     {
         $isQrScan = $scannedUuid !== null;
         $this->uuid = trim($scannedUuid ?? $this->uuid);
-        $attendee = $lookupAttendee->handle($this->uuid);
-        $this->uuid = $attendee?->uuid ?? $this->uuid;
+        $identifier = $this->uuid;
+        $this->attendeeUuid = null;
+        $attendee = $lookupAttendee->handle($identifier);
+        $this->attendeeUuid = $attendee?->uuid;
+        $this->uuid = $attendee ? '' : $identifier;
         $this->attendee = $attendee ? Arr::except($attendee->attributesToArray(), ['received', 'received_at']) : null;
         $this->notFound = $attendee === null;
         $this->receiptStatus = $attendee?->received ? 'already' : null;
@@ -48,14 +53,14 @@ new #[Title('Scanner')] class extends Component
             'source' => ScanLog::SOURCE_QR,
             'outcome' => $attendee
                 ? ($attendee->received ? ScanLog::OUTCOME_ALREADY_RECEIVED : ScanLog::OUTCOME_FOUND_UNRECEIVED)
-                : (Str::isUuid($this->uuid) ? ScanLog::OUTCOME_NOT_FOUND : ScanLog::OUTCOME_INVALID),
+                : (Str::isUuid($identifier) ? ScanLog::OUTCOME_NOT_FOUND : ScanLog::OUTCOME_INVALID),
             'scanned_at' => now(),
         ])->id;
     }
 
     public function markReceived(MarkAttendeeReceived $markAttendeeReceived): void
     {
-        $result = $markAttendeeReceived->handle($this->uuid);
+        $result = $markAttendeeReceived->handle($this->attendeeUuid ?? '');
 
         if ($result === null) {
             if ($this->scanLogId !== null) {
@@ -85,7 +90,7 @@ new #[Title('Scanner')] class extends Component
 <div class="mx-auto flex w-full max-w-xl flex-col gap-6" x-data="qrScanner">
     <div>
         <flux:heading size="xl">{{ __('Scan attendee QR') }}</flux:heading>
-        <flux:text class="mt-2">{{ __('Point the camera at an attendee QR code or search by UUID or AIUB ID.') }}</flux:text>
+        <flux:text class="mt-2">{{ __('Point the camera at an attendee QR code or search by AIUB ID.') }}</flux:text>
     </div>
 
     <flux:card class="space-y-4">
@@ -105,15 +110,21 @@ new #[Title('Scanner')] class extends Component
         </div>
     </flux:card>
 
-    <form wire:submit="lookup" class="flex flex-col gap-3 sm:flex-row">
-        <flux:input wire:model="uuid" :label="__('Attendee UUID or AIUB ID')" class="flex-1" autocomplete="off" />
-        <flux:button variant="primary" type="submit" class="sm:self-end" wire:loading.attr="disabled">
-            {{ __('Find attendee') }}
-        </flux:button>
-    </form>
+    <div class="space-y-2">
+        <form wire:submit="lookup" class="flex flex-col gap-3 sm:flex-row">
+            <flux:input wire:model="uuid" :label="__('AIUB ID')" class="flex-1" autocomplete="off" />
+            <flux:button variant="primary" type="submit" class="sm:self-end" wire:loading.attr="disabled">
+                {{ __('Find attendee') }}
+            </flux:button>
+        </form>
+        <flux:text class="flex items-center gap-1 text-xs">
+            <flux:icon icon="information-circle" variant="mini" aria-hidden="true" />
+            {{ __('You can search using the middle part of an AIUB ID.') }}
+        </flux:text>
+    </div>
 
     @if ($notFound)
-        <flux:callout variant="danger" heading="{{ __('Attendee not found') }}" text="{{ __('Check the QR code, UUID, or AIUB ID and try again.') }}" />
+            <flux:callout variant="danger" heading="{{ __('Attendee not found') }}" text="{{ __('Check the QR code or AIUB ID and try again.') }}" />
     @endif
 
     @if ($attendee)

@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\ScanLog;
 use App\Models\User;
 use Illuminate\Support\Facades\Hash;
 use Livewire\Livewire;
@@ -70,4 +71,53 @@ test('staff cannot promote another staff member', function () {
         ->assertForbidden();
 
     expect($otherStaff->fresh()->role)->toBe('staff');
+});
+
+test('admin can suspend and restore a staff account', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $staff = User::factory()->create(['role' => 'staff']);
+
+    Livewire::actingAs($admin)
+        ->test('pages::staff')
+        ->call('suspend', $staff->id)
+        ->assertHasNoErrors();
+
+    expect($staff->fresh()->isSuspended())->toBeTrue();
+
+    Livewire::actingAs($admin)
+        ->test('pages::staff')
+        ->call('restore', $staff->id)
+        ->assertHasNoErrors();
+
+    expect($staff->fresh()->isSuspended())->toBeFalse();
+});
+
+test('admin can delete staff without deleting scan history', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $staff = User::factory()->create(['role' => 'staff']);
+    $scanLog = ScanLog::query()->create([
+        'user_id' => $staff->id,
+        'source' => ScanLog::SOURCE_QR,
+        'outcome' => ScanLog::OUTCOME_INVALID,
+        'scanned_at' => now(),
+    ]);
+
+    Livewire::actingAs($admin)
+        ->test('pages::staff')
+        ->call('delete', $staff->id)
+        ->assertHasNoErrors();
+
+    expect(User::query()->find($staff->id))->toBeNull()
+        ->and($scanLog->fresh()->user_id)->toBeNull();
+});
+
+test('staff actions cannot target an admin account', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+
+    Livewire::actingAs($admin)
+        ->test('pages::staff')
+        ->call('delete', $admin->id)
+        ->assertStatus(404);
+
+    expect($admin->fresh())->not->toBeNull();
 });

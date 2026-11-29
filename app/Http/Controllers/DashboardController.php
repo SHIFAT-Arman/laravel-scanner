@@ -25,6 +25,7 @@ class DashboardController extends Controller
             ? User::query()
                 ->select(['id', 'name', 'email'])
                 ->where('role', 'staff')
+                ->whereNull('suspended_at')
                 ->orderBy('name')
                 ->orderBy('id')
                 ->get()

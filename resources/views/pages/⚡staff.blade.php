@@ -67,6 +67,43 @@ new #[Title('Staff')] class extends Component
 
         Flux::toast(variant: 'success', text: __('Staff member promoted to admin.'));
     }
+
+    public function suspend(int $staffId): void
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        User::query()->where('role', 'staff')->findOrFail($staffId)
+            ->forceFill(['suspended_at' => now()])
+            ->save();
+
+        unset($this->staff);
+
+        Flux::toast(variant: 'success', text: __('Staff member suspended.'));
+    }
+
+    public function restore(int $staffId): void
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        User::query()->where('role', 'staff')->findOrFail($staffId)
+            ->forceFill(['suspended_at' => null])
+            ->save();
+
+        unset($this->staff);
+
+        Flux::toast(variant: 'success', text: __('Staff member restored.'));
+    }
+
+    public function delete(int $staffId): void
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+
+        User::query()->where('role', 'staff')->findOrFail($staffId)->delete();
+
+        unset($this->staff);
+
+        Flux::toast(variant: 'success', text: __('Staff account deleted.'));
+    }
 };
 ?>
 
@@ -96,6 +133,7 @@ new #[Title('Staff')] class extends Component
             <flux:table.columns>
                 <flux:table.column>{{ __('Name') }}</flux:table.column>
                 <flux:table.column>{{ __('Email') }}</flux:table.column>
+                    <flux:table.column>{{ __('Status') }}</flux:table.column>
                 <flux:table.column></flux:table.column>
             </flux:table.columns>
 
@@ -104,15 +142,34 @@ new #[Title('Staff')] class extends Component
                     <flux:table.row :key="$staff->id">
                         <flux:table.cell class="font-medium">{{ $staff->name }}</flux:table.cell>
                         <flux:table.cell>{{ $staff->email }}</flux:table.cell>
+                        <flux:table.cell>
+                            @if ($staff->isSuspended())
+                                <flux:badge variant="danger">{{ __('Suspended') }}</flux:badge>
+                            @else
+                                <flux:badge variant="success">{{ __('Active') }}</flux:badge>
+                            @endif
+                        </flux:table.cell>
                         <flux:table.cell class="text-end">
                             <flux:button size="sm" wire:click="promote({{ $staff->id }})" wire:confirm="{{ __('Promote this staff member to admin?') }}">
                                 {{ __('Make admin') }}
+                            </flux:button>
+                            @if ($staff->isSuspended())
+                                <flux:button size="sm" wire:click="restore({{ $staff->id }})" wire:confirm="{{ __('Restore this staff member?') }}">
+                                    {{ __('Restore') }}
+                                </flux:button>
+                            @else
+                                <flux:button size="sm" wire:click="suspend({{ $staff->id }})" wire:confirm="{{ __('Suspend this staff member?') }}">
+                                    {{ __('Suspend') }}
+                                </flux:button>
+                            @endif
+                            <flux:button size="sm" variant="danger" wire:click="delete({{ $staff->id }})" wire:confirm="{{ __('Permanently delete this staff account?') }}">
+                                {{ __('Delete') }}
                             </flux:button>
                         </flux:table.cell>
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell colspan="3">{{ __('No staff accounts yet.') }}</flux:table.cell>
+                        <flux:table.cell colspan="4">{{ __('No staff accounts yet.') }}</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>

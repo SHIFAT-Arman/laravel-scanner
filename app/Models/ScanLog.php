@@ -43,6 +43,7 @@ class ScanLog extends Model
         self::OUTCOME_INVALID => 'Invalid QR',
     ];
 
+    /** @return BelongsTo<User, $this> */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

@@ -182,6 +182,9 @@ new #[Title('Attendees')] class extends Component
         }
 
         $validated = $this->validate($this->rules($uniqueUuid))['form'];
+        $validated['membership_cost'] = blank($validated['membership_cost'] ?? null)
+            ? null
+            : $validated['membership_cost'];
 
         $attendee->fill($validated)->save();
         $this->showForm = false;
