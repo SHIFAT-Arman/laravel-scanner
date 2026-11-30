@@ -1,9 +1,37 @@
 <x-layouts::app :title="__('Dashboard')">
     <div class="flex w-full flex-1 flex-col gap-8">
         <header>
-            <p class="text-sm font-medium text-ieee-blue dark:text-ieee-cyan">{{ __('Members Orientation 2026') }}</p>
-            <h1 class="mt-1 text-3xl font-semibold tracking-tight text-zinc-950 dark:text-white">{{ __('Attendance dashboard') }}</h1>
-            <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{{ __('A live summary of member check-ins.') }}</p>
+            <div class="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                    <p class="text-sm font-medium text-ieee-blue dark:text-ieee-cyan">{{ __('Members Orientation 2026') }}</p>
+                    <h1 class="mt-1 text-3xl font-semibold tracking-tight text-zinc-950 dark:text-white">{{ __('Attendance dashboard') }}</h1>
+                    <p class="mt-2 text-sm text-zinc-600 dark:text-zinc-400">{{ __('A live summary of member check-ins.') }}</p>
+                </div>
+
+                @if ($viewAsStaff)
+                    <form method="POST" action="{{ route('dashboard.view-as-admin') }}" x-data="{ submitting: false }" x-on:submit="submitting = true">
+                        @csrf
+                        <flux:button type="submit" variant="ghost" x-bind:disabled="submitting">
+                            <span x-show="!submitting">{{ __('Return to admin view') }}</span>
+                            <span x-cloak x-show="submitting" class="flex items-center gap-2" role="status">
+                                <span class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+                                {{ __('Returning...') }}
+                            </span>
+                        </flux:button>
+                    </form>
+                @elseif (auth()->user()->isAdmin())
+                    <form method="POST" action="{{ route('dashboard.view-as-staff') }}" x-data="{ submitting: false }" x-on:submit="submitting = true">
+                        @csrf
+                        <flux:button type="submit" x-bind:disabled="submitting">
+                            <span x-show="!submitting">{{ __('View as staff') }}</span>
+                            <span x-cloak x-show="submitting" class="flex items-center gap-2" role="status">
+                                <span class="size-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true"></span>
+                                {{ __('Loading...') }}
+                            </span>
+                        </flux:button>
+                    </form>
+                @endif
+            </div>
         </header>
 
         <section aria-label="{{ __('Attendance totals') }}" class="grid gap-4 sm:grid-cols-3">
@@ -53,7 +81,7 @@
             </div>
         </section>
 
-        @if (auth()->user()->isAdmin())
+        @if (auth()->user()->isAdmin() && ! $viewAsStaff)
             <section class="rounded-3xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-700 dark:bg-zinc-900">
                 <h2 class="text-xl font-semibold text-zinc-950 dark:text-white">{{ __('Staff members') }}</h2>
 

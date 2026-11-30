@@ -70,6 +70,39 @@ test('staff can manually update faculty receipt status', function (): void {
     ]);
 });
 
+test('admin preview hides faculty-only admin actions', function (): void {
+    $admin = User::factory()->create(['role' => 'admin']);
+    DB::table('attendees')->insert([
+        'uuid' => 'faculty-sir-1',
+        'name' => 'Sir Isaac Newton',
+    ]);
+
+    $this->withSession(['view_as_staff' => true])
+        ->actingAs($admin)
+        ->get(route('faculty.index'))
+        ->assertOk()
+        ->assertSeeText('Sir Isaac Newton')
+        ->assertSeeText('Mark received')
+        ->assertDontSeeText('Remove');
+});
+
+test('staff can filter faculty attendees by receipt status', function (): void {
+    $staff = User::factory()->create(['role' => 'staff']);
+    DB::table('attendees')->insert([
+        ['uuid' => 'received-faculty', 'name' => 'Sir Received', 'received' => true],
+        ['uuid' => 'unreceived-faculty', 'name' => 'Sir Unreceived', 'received' => false],
+    ]);
+
+    Livewire::actingAs($staff)
+        ->test('pages::faculty')
+        ->set('status', 'received')
+        ->assertSeeText('Sir Received')
+        ->assertDontSeeText('Sir Unreceived')
+        ->set('status', 'unreceived')
+        ->assertSeeText('Sir Unreceived')
+        ->assertDontSeeText('Sir Received');
+});
+
 test('admin can remove a faculty row without deleting the attendee', function (): void {
     $admin = User::factory()->create(['role' => 'admin']);
     DB::table('attendees')->insert([

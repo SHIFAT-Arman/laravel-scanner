@@ -17,12 +17,20 @@ new #[Title('Faculty')] class extends Component
 
     public string $search = '';
 
+    public string $status = 'all';
+
     /** @var array<int, string> */
     public array $selected = [];
 
     public function updatedSearch(): void
     {
         $this->resetPage();
+    }
+
+    public function updatedStatus(): void
+    {
+        $this->resetPage();
+        $this->reset('selected');
     }
 
     public function setReceiptStatus(string $uuid, bool $received): void
@@ -84,7 +92,9 @@ new #[Title('Faculty')] class extends Component
             ->whereHas('attendee', fn ($query) => $query
                 ->when($search !== '', fn ($query) => $query
                     ->whereLike('name', "%{$search}%")
-                    ->orWhereLike('aiub_id', "%{$search}%")),
+                    ->orWhereLike('aiub_id', "%{$search}%"))
+                ->when($this->status === 'received', fn ($query) => $query->where('received', true))
+                ->when($this->status === 'unreceived', fn ($query) => $query->where('received', false)),
             )
             ->join('attendees', 'attendees.uuid', '=', 'faculty_attendees.attendee_uuid')
             ->orderBy('attendees.name')
@@ -121,11 +131,21 @@ new #[Title('Faculty')] class extends Component
 ?>
 
 <section class="w-full space-y-6">
+    @php($viewAsStaff = auth()->user()->isAdmin() && (bool) session('view_as_staff'))
+    @php($adminView = auth()->user()->isAdmin() && ! $viewAsStaff)
+
     <div>
         <flux:heading size="xl">{{ __('Faculty') }}</flux:heading>
     </div>
 
-    <flux:input wire:model.live="search" :label="__('Search faculty')" placeholder="{{ __('Search by name or AIUB ID') }}" />
+    <div class="flex flex-wrap items-end gap-4">
+        <flux:input wire:model.live="search" :label="__('Search faculty')" placeholder="{{ __('Search by name or AIUB ID') }}" class="min-w-64 flex-1" />
+        <flux:select wire:model.live="status" :label="__('Receipt status')" class="w-full sm:w-52">
+            <flux:select.option value="all">{{ __('All') }}</flux:select.option>
+            <flux:select.option value="received">{{ __('Received') }}</flux:select.option>
+            <flux:select.option value="unreceived">{{ __('Unreceived') }}</flux:select.option>
+        </flux:select>
+    </div>
 
     <flux:card>
         <div class="mb-4 flex justify-end">
@@ -150,7 +170,7 @@ new #[Title('Faculty')] class extends Component
                     </flux:table.column>
                     <flux:table.column>{{ __('Name') }}</flux:table.column>
                     <flux:table.column class="w-56">{{ __('Receipt') }}</flux:table.column>
-                    @if (auth()->user()->isAdmin())
+                    @if ($adminView)
                         <flux:table.column class="w-28"></flux:table.column>
                     @endif
                 </flux:table.columns>
@@ -181,7 +201,7 @@ new #[Title('Faculty')] class extends Component
                                     </flux:button>
                                 </div>
                             </flux:table.cell>
-                            @if (auth()->user()->isAdmin())
+                            @if ($adminView)
                                 <flux:table.cell align="end">
                                     <flux:button size="sm" wire:click="remove(@js($attendee->uuid))" wire:confirm="{{ __('Remove this attendee from the Faculty list?') }}">
                                         {{ __('Remove') }}
@@ -191,7 +211,7 @@ new #[Title('Faculty')] class extends Component
                         </flux:table.row>
                     @empty
                         <flux:table.row>
-                            <flux:table.cell colspan="{{ auth()->user()->isAdmin() ? 4 : 3 }}">{{ __('No faculty attendees found.') }}</flux:table.cell>
+                            <flux:table.cell colspan="{{ $adminView ? 4 : 3 }}">{{ __('No faculty attendees found.') }}</flux:table.cell>
                         </flux:table.row>
                     @endforelse
                 </flux:table.rows>
