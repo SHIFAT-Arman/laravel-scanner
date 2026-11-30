@@ -88,7 +88,7 @@ new #[Title('Scan logs')] class extends Component
         $scanner = trim($this->scanner);
 
         return ScanLog::query()
-            ->with('user:id,name,email')
+            ->with(['user:id,name,email', 'attendee:uuid,aiub_id'])
             ->where('source', ScanLog::SOURCE_QR)
             ->when($search !== '', fn ($query) => $query->where(
                 fn ($query) => $query
@@ -158,6 +158,7 @@ new #[Title('Scan logs')] class extends Component
             <flux:table.columns>
                 <flux:table.column>{{ __('Time') }}</flux:table.column>
                 <flux:table.column>{{ __('Attendee') }}</flux:table.column>
+                <flux:table.column>{{ __('AIUB ID') }}</flux:table.column>
                 <flux:table.column>{{ __('Scanner') }}</flux:table.column>
                 <flux:table.column>{{ __('Outcome') }}</flux:table.column>
             </flux:table.columns>
@@ -173,6 +174,7 @@ new #[Title('Scan logs')] class extends Component
                                 @endif
                             </div>
                         </flux:table.cell>
+                        <flux:table.cell>{{ $log->attendee?->aiub_id ?: '—' }}</flux:table.cell>
                         <flux:table.cell>{{ $log->user?->name ?: __('Deleted user') }}</flux:table.cell>
                         <flux:table.cell>
                             <flux:badge size="sm" :color="match ($log->outcome) {
@@ -187,7 +189,7 @@ new #[Title('Scan logs')] class extends Component
                     </flux:table.row>
                 @empty
                     <flux:table.row>
-                        <flux:table.cell colspan="4">{{ __('No scan logs match these filters.') }}</flux:table.cell>
+                        <flux:table.cell colspan="5">{{ __('No scan logs match these filters.') }}</flux:table.cell>
                     </flux:table.row>
                 @endforelse
             </flux:table.rows>

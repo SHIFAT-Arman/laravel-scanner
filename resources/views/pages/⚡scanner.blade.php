@@ -26,9 +26,13 @@ new #[Title('Scanner')] class extends Component
 
     public ?int $scanLogId = null;
 
-    public function lookup(LookupAttendee $lookupAttendee, ?string $scannedUuid = null): void
+    public function lookup(
+        LookupAttendee $lookupAttendee,
+        MarkAttendeeReceived $markAttendeeReceived,
+        ?string $scannedUuid = null,
+        bool $isQrScan = false,
+    ): void
     {
-        $isQrScan = $scannedUuid !== null;
         $this->uuid = trim($scannedUuid ?? $this->uuid);
         $identifier = $this->uuid;
         $this->attendeeUuid = null;
@@ -56,6 +60,10 @@ new #[Title('Scanner')] class extends Component
                 : (Str::isUuid($identifier) ? ScanLog::OUTCOME_NOT_FOUND : ScanLog::OUTCOME_INVALID),
             'scanned_at' => now(),
         ])->id;
+
+        if ($attendee && ! $attendee->received) {
+            $this->markReceived($markAttendeeReceived);
+        }
     }
 
     public function markReceived(MarkAttendeeReceived $markAttendeeReceived): void
@@ -108,6 +116,11 @@ new #[Title('Scanner')] class extends Component
                 {{ __('Stop camera') }}
             </flux:button>
         </div>
+
+        <flux:text class="flex items-center gap-1 text-xs">
+            <flux:icon icon="information-circle" variant="mini" aria-hidden="true" />
+            {{ __('Scanning QR automatically marks attendees as received.') }}
+        </flux:text>
     </flux:card>
 
     <div class="space-y-2">
@@ -152,4 +165,5 @@ new #[Title('Scanner')] class extends Component
             @endif
         </flux:card>
     @endif
+
 </div>

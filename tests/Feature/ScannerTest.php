@@ -108,10 +108,17 @@ test('camera result can look up an attendee directly', function () {
 
     Livewire::actingAs($staff)
         ->test('pages::scanner')
-        ->call('lookup', $uuid)
+        ->call('lookup', $uuid, true)
         ->assertSet('uuid', '')
         ->assertSet('attendeeUuid', $uuid)
-        ->assertSeeText('Grace Hopper');
+        ->assertSet('receiptStatus', 'received')
+        ->assertSeeText('Grace Hopper')
+        ->assertSeeText('Scanning QR automatically marks attendees as received.');
+
+    $this->assertDatabaseHas('attendees', [
+        'uuid' => $uuid,
+        'received' => true,
+    ]);
 });
 
 test('staff can mark an attendee received once', function () {
@@ -123,6 +130,7 @@ test('staff can mark an attendee received once', function () {
     Livewire::actingAs($staff)
         ->test('pages::scanner')
         ->call('lookup', $uuid)
+        ->assertSet('receiptStatus', null)
         ->call('markReceived')
         ->assertSeeText('Received');
 

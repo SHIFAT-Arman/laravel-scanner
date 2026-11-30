@@ -30,7 +30,7 @@ document.addEventListener('alpine:init', () => {
                         controls.stop();
                         this.controls = null;
                         this.scanning = false;
-                        await this.$wire.lookup(result.getText());
+                        await this.$wire.lookup(result.getText(), true);
                     },
                 );
             } catch (error) {

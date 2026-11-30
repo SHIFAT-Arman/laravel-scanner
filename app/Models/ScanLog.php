@@ -15,6 +15,7 @@ use Illuminate\Support\Carbon;
  * @property string $source
  * @property string $outcome
  * @property Carbon $scanned_at
+ * @property-read Attendee|null $attendee
  * @property-read User|null $user
  */
 #[Fillable(['user_id', 'attendee_uuid', 'attendee_name', 'source', 'outcome', 'scanned_at'])]
@@ -47,6 +48,12 @@ class ScanLog extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /** @return BelongsTo<Attendee, $this> */
+    public function attendee(): BelongsTo
+    {
+        return $this->belongsTo(Attendee::class, 'attendee_uuid', 'uuid');
     }
 
     public function outcomeLabel(): string
