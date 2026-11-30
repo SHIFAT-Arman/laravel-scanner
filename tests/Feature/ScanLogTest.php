@@ -35,6 +35,11 @@ test('admin sees the latest scan and can filter the scan log', function () {
     $firstTime = '2026-11-29 10:00:00';
     $secondTime = '2026-11-29 11:00:00';
 
+    DB::table('attendees')->insert([
+        ['uuid' => $firstUuid, 'name' => 'Ada Lovelace', 'aiub_id' => 'AIUB-001'],
+        ['uuid' => $secondUuid, 'name' => 'Grace Hopper', 'aiub_id' => 'AIUB-002'],
+    ]);
+
     ScanLog::query()->create([
         'user_id' => $staff->id,
         'attendee_uuid' => $firstUuid,
@@ -60,6 +65,7 @@ test('admin sees the latest scan and can filter the scan log', function () {
         ->assertSeeText('Rows per page')
         ->assertSeeText('Showing 1 to 2 of 2 results')
         ->assertSeeText('Grace Hopper')
+        ->assertSeeText('AIUB-002')
         ->assertSeeText('Already received');
 
     Livewire::actingAs($admin)
@@ -77,8 +83,7 @@ test('camera scans are logged while manual searches are not', function () {
 
     Livewire::actingAs($staff)
         ->test('pages::scanner')
-        ->call('lookup', $uuid)
-        ->call('markReceived');
+        ->call('lookup', $uuid, true);
 
     $this->assertDatabaseHas('scan_logs', [
         'user_id' => $staff->id,
@@ -87,6 +92,7 @@ test('camera scans are logged while manual searches are not', function () {
         'source' => ScanLog::SOURCE_QR,
         'outcome' => ScanLog::OUTCOME_RECEIVED_NOW,
     ]);
+    $this->assertDatabaseHas('attendees', ['uuid' => $uuid, 'received' => true]);
 
     Livewire::actingAs($staff)
         ->test('pages::scanner')
@@ -101,7 +107,7 @@ test('unknown and invalid camera scans are logged without raw payloads', functio
 
     Livewire::actingAs($staff)
         ->test('pages::scanner')
-        ->call('lookup', 'not-a-uuid');
+        ->call('lookup', 'not-a-uuid', true);
 
     $this->assertDatabaseHas('scan_logs', [
         'user_id' => $staff->id,
