@@ -4,6 +4,8 @@
         @include('partials.head')
     </head>
     <body class="min-h-screen bg-white dark:bg-zinc-800">
+        @php($viewAsStaff = auth()->user()->isAdmin() && (bool) session('view_as_staff'))
+
         <flux:sidebar sticky collapsible="mobile" class="border-e border-zinc-200 bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900">
             <flux:sidebar.header>
                 <x-app-logo :sidebar="true" href="{{ route('dashboard') }}" wire:navigate />
@@ -22,7 +24,7 @@
                         <flux:sidebar.item :href="route('faculty.index')" :current="request()->routeIs('faculty.index')" wire:navigate>
                             {{ __('Faculty') }}
                         </flux:sidebar.item>
-                        @if (auth()->user()->isAdmin())
+                        @if (auth()->user()->isAdmin() && ! $viewAsStaff)
                             <flux:sidebar.item :href="route('attendees.index')" :current="request()->routeIs('attendees.index')" wire:navigate>
                                 {{ __('All attendees') }}
                             </flux:sidebar.item>
@@ -34,7 +36,7 @@
                             </flux:sidebar.item>
                         @endif
                     </flux:sidebar.group>
-                    @if (auth()->user()->isAdmin())
+                    @if (auth()->user()->isAdmin() && ! $viewAsStaff)
                         <flux:sidebar.group :heading="__('Logs')" icon="document-text" expandable expanded class="grid">
                             <flux:sidebar.item :href="route('scan-logs.index')" :current="request()->routeIs('scan-logs.index')" wire:navigate>
                                 {{ __('Scan logs') }}

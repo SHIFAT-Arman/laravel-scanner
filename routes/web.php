@@ -9,6 +9,14 @@ Route::view('/', 'welcome')->name('home');
 Route::middleware(['auth', 'active', 'verified'])->group(function () {
     Route::get('dashboard', DashboardController::class)->name('dashboard');
 
+    Route::post('dashboard/view-as-staff', [DashboardController::class, 'viewAsStaff'])
+        ->middleware('admin')
+        ->name('dashboard.view-as-staff');
+
+    Route::post('dashboard/view-as-admin', [DashboardController::class, 'viewAsAdmin'])
+        ->middleware('admin')
+        ->name('dashboard.view-as-admin');
+
     Route::livewire('scanner', 'pages::scanner')->name('scanner');
 
     Route::livewire('faculty', 'pages::faculty')->name('faculty.index');

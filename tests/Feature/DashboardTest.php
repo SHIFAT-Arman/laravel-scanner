@@ -45,6 +45,46 @@ test('admins see staff members on the dashboard', function () {
         ->assertDontSeeText('Other Admin');
 });
 
+test('admins can preview the staff dashboard without changing their role', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    User::factory()->create(['name' => 'Ada Staff', 'role' => 'staff']);
+
+    $this->actingAs($admin)
+        ->post(route('dashboard.view-as-staff'))
+        ->assertRedirect(route('dashboard'))
+        ->assertSessionHas('view_as_staff', true);
+
+    $this->get(route('dashboard'))
+        ->assertOk()
+        ->assertSeeText('Return to admin view')
+        ->assertDontSeeText('Staff members')
+        ->assertDontSeeText('All attendees');
+
+    $this->get(route('staff.index'))->assertOk();
+    expect($admin->fresh()->role)->toBe('admin');
+
+    $this->post(route('dashboard.view-as-admin'))
+        ->assertRedirect(route('dashboard'))
+        ->assertSessionMissing('view_as_staff');
+
+    $this->get(route('dashboard'))->assertSeeText('Staff members');
+});
+
+test('staff cannot activate or clear staff preview mode', function () {
+    $staff = User::factory()->create(['role' => 'staff']);
+
+    $this->actingAs($staff)
+        ->post(route('dashboard.view-as-staff'))
+        ->assertForbidden();
+
+    $this->post(route('dashboard.view-as-admin'))->assertForbidden();
+});
+
+test('guests cannot activate or clear staff preview mode', function () {
+    $this->post(route('dashboard.view-as-staff'))->assertRedirect(route('login'));
+    $this->post(route('dashboard.view-as-admin'))->assertRedirect(route('login'));
+});
+
 test('dashboard reports current attendance totals', function (array $receivedStates, array $expected) {
     foreach ($receivedStates as $index => $received) {
         Attendee::query()->insert([
