@@ -114,6 +114,24 @@ test('admin can filter attendees by email status', function () {
         ->assertDontSeeText('Queued Invitation');
 });
 
+test('active attendee filters are shown as removable chips', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->assertDontSeeText('Active filters:')
+        ->set('status', 'unreceived')
+        ->set('emailStatus', 'sent')
+        ->set('rowFilter', 'missing_aiub_id')
+        ->assertSeeText('Receipt: Unreceived')
+        ->assertSeeText('Email: Sent')
+        ->assertSeeText('Rows: Without AIUB ID')
+        ->set('status', 'all')
+        ->set('emailStatus', 'all')
+        ->set('rowFilter', 'all')
+        ->assertDontSeeText('Active filters:');
+});
+
 test('admin can filter attendees with missing AIUB IDs or duplicate names', function () {
     $admin = User::factory()->create(['role' => 'admin']);
     DB::table('attendees')->insert([
@@ -814,6 +832,33 @@ test('admin can queue receipt reminders only for unreceived attendees', function
     });
     $this->assertDatabaseHas('attendees', ['uuid' => $unreceivedUuid, 'reminder_email_status' => 'queued']);
     $this->assertDatabaseHas('attendees', ['uuid' => $receivedUuid, 'reminder_email_status' => null]);
+});
+
+test('admin can reset reminders for selected attendees', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $selectedUuids = [(string) Str::uuid(), (string) Str::uuid()];
+    $unselectedUuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        ['uuid' => $selectedUuids[0], 'reminder_email_status' => 'sent', 'reminder_email_sent_at' => now(), 'reminder_email_error' => 'Old error'],
+        ['uuid' => $selectedUuids[1], 'reminder_email_status' => 'failed', 'reminder_email_sent_at' => now(), 'reminder_email_error' => 'Mailbox rejected'],
+        ['uuid' => $unselectedUuid, 'reminder_email_status' => 'queued', 'reminder_email_sent_at' => null, 'reminder_email_error' => null],
+    ]);
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('selected', $selectedUuids)
+        ->call('resetSelectedReminders')
+        ->assertHasNoErrors();
+
+    foreach ($selectedUuids as $uuid) {
+        $this->assertDatabaseHas('attendees', [
+            'uuid' => $uuid,
+            'reminder_email_status' => null,
+            'reminder_email_sent_at' => null,
+            'reminder_email_error' => null,
+        ]);
+    }
+    $this->assertDatabaseHas('attendees', ['uuid' => $unselectedUuid, 'reminder_email_status' => 'queued']);
 });
 
 test('kit reminder job does not send after receipt is collected', function () {

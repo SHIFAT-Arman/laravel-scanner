@@ -352,6 +352,31 @@ new #[Title('Attendees')] class extends Component
             ]);
     }
 
+    public function resetSelectedReminders(): void
+    {
+        abort_unless(auth()->user()?->isAdmin(), 403);
+        $validated = $this->validate([
+            'selected' => ['required', 'array', 'min:1', 'max:100'],
+            'selected.*' => ['required', 'uuid', Rule::exists(Attendee::class, 'uuid')],
+        ]);
+
+        $resetCount = Attendee::query()
+            ->whereIn('uuid', array_unique($validated['selected']))
+            ->whereIn('reminder_email_status', ['queued', 'sent', 'failed'])
+            ->update([
+                'reminder_email_status' => null,
+                'reminder_email_sent_at' => null,
+                'reminder_email_error' => null,
+            ]);
+
+        Flux::toast(
+            variant: $resetCount === 0 ? 'warning' : 'success',
+            text: $resetCount === 0
+                ? __('No selected reminders needed resetting.')
+                : trans_choice(':count reminder reset.|:count reminders reset.', $resetCount, ['count' => $resetCount]),
+        );
+    }
+
     public function resetReceipt(string $uuid): void
     {
         abort_unless(auth()->user()?->isAdmin(), 403);
@@ -950,13 +975,23 @@ new #[Title('Attendees')] class extends Component
             <flux:text class="mt-2">{{ __('Search attendees and manage their details.') }}</flux:text>
         </div>
 
-        <div class="flex w-full min-w-0 flex-wrap items-end justify-end gap-2">
+        <div class="hidden w-full min-w-0 flex-wrap items-end justify-end gap-2 md:flex">
             <flux:select wire:model="recipientColumn" :label="__('Invitation email')" class="w-full shrink-0 sm:w-52">
                 <flux:select.option value="email">{{ __('Email') }}</flux:select.option>
                 <flux:select.option value="outlook_email">{{ __('Outlook email') }}</flux:select.option>
             </flux:select>
             <flux:button class="w-full shrink-0 sm:w-auto" variant="primary" wire:click="create">{{ __('Add attendee') }}</flux:button>
         </div>
+    </div>
+
+    <div class="grid grid-cols-3 gap-2 md:hidden">
+        <flux:button wire:click="$refresh" wire:loading.attr="disabled" wire:target="$refresh" icon="arrow-path" class="w-full">
+            {{ __('Refresh') }}
+        </flux:button>
+        <flux:modal.trigger name="mobile-invitation-email">
+            <flux:button class="w-full" :aria-label="__('Invitation email settings')">{{ __('Invitation') }}</flux:button>
+        </flux:modal.trigger>
+        <flux:button class="w-full" variant="primary" wire:click="create" icon="user-plus">{{ __('Add') }}</flux:button>
     </div>
     @endif
 
@@ -1100,24 +1135,35 @@ new #[Title('Attendees')] class extends Component
     @endif
 
     @if (in_array($section, ['index', 'all'], true))
-    <div class="flex flex-wrap items-end gap-4">
-        <flux:input wire:model.live.debounce.300ms="search" :label="__('Search')" :placeholder="__('AIUB ID or name')" class="min-w-64 flex-1" />
-        <flux:select wire:model.live="status" :label="__('Receipt status')" class="w-full sm:w-52">
-            <flux:select.option value="all">{{ __('All') }}</flux:select.option>
-            <flux:select.option value="received">{{ __('Received') }}</flux:select.option>
-            <flux:select.option value="unreceived">{{ __('Unreceived') }}</flux:select.option>
-        </flux:select>
-        <flux:select wire:model.live="emailStatus" :label="__('Email status')" class="w-full sm:w-52">
-            <flux:select.option value="all">{{ __('All') }}</flux:select.option>
-            <flux:select.option value="sent">{{ __('Sent') }}</flux:select.option>
-            <flux:select.option value="failed">{{ __('Failed') }}</flux:select.option>
-        </flux:select>
-        <flux:select wire:model.live="perPage" :label="__('Rows per page')" class="w-full sm:w-40">
-            <flux:select.option value="10">10</flux:select.option>
-            <flux:select.option value="50">50</flux:select.option>
-            <flux:select.option value="100">100</flux:select.option>
-        </flux:select>
-        <div class="flex items-end">
+    <div class="flex items-end gap-2 md:flex-wrap md:gap-4">
+        <flux:input wire:model.live.debounce.300ms="search" :label="__('Search')" :placeholder="__('AIUB ID or name')" class="min-w-0 flex-1 md:min-w-64" />
+        <div class="md:hidden">
+            <flux:modal.trigger name="mobile-attendee-filters">
+                <flux:button icon="funnel">{{ __('Filter') }}</flux:button>
+            </flux:modal.trigger>
+        </div>
+        <div class="hidden w-52 md:block">
+            <flux:select wire:model.live="status" :label="__('Receipt status')">
+                <flux:select.option value="all">{{ __('All') }}</flux:select.option>
+                <flux:select.option value="received">{{ __('Received') }}</flux:select.option>
+                <flux:select.option value="unreceived">{{ __('Unreceived') }}</flux:select.option>
+            </flux:select>
+        </div>
+        <div class="hidden w-52 md:block">
+            <flux:select wire:model.live="emailStatus" :label="__('Email status')">
+                <flux:select.option value="all">{{ __('All') }}</flux:select.option>
+                <flux:select.option value="sent">{{ __('Sent') }}</flux:select.option>
+                <flux:select.option value="failed">{{ __('Failed') }}</flux:select.option>
+            </flux:select>
+        </div>
+        <div class="hidden w-40 md:block">
+            <flux:select wire:model.live="perPage" :label="__('Rows per page')">
+                <flux:select.option value="10">10</flux:select.option>
+                <flux:select.option value="50">50</flux:select.option>
+                <flux:select.option value="100">100</flux:select.option>
+            </flux:select>
+        </div>
+        <div class="hidden items-end md:flex">
             <flux:dropdown>
                 <flux:button icon-trailing="chevron-down">
                     {{ match ($rowFilter) { 'missing_aiub_id' => __('Without AIUB ID'), 'duplicate_name' => __('Duplicate name'), default => __('Filter') } }}
@@ -1134,17 +1180,43 @@ new #[Title('Attendees')] class extends Component
         </div>
     </div>
 
-    <flux:card>
-        <div class="mb-4 flex justify-end gap-2">
-            <flux:button wire:click="$refresh" wire:loading.attr="disabled" wire:target="$refresh" icon="arrow-path">
-                {{ __('Refresh table') }}
-            </flux:button>
-            <flux:button wire:click="downloadSelectedQrs" wire:loading.attr="disabled" wire:target="downloadSelectedQrs">
-                {{ __('Download selected QRs') }}
-            </flux:button>
+    @if ($status !== 'all' || $emailStatus !== 'all' || $rowFilter !== 'all')
+        <div class="flex flex-wrap items-center gap-2" aria-label="{{ __('Active filters') }}">
+            <flux:text size="sm">{{ __('Active filters:') }}</flux:text>
+            @if ($status !== 'all')
+                <flux:badge color="blue" rounded>
+                    {{ __('Receipt: :status', ['status' => $status === 'received' ? __('Received') : __('Unreceived')]) }}
+                    <flux:badge.close wire:click="$set('status', 'all')" :aria-label="__('Remove receipt status filter')" />
+                </flux:badge>
+            @endif
+            @if ($emailStatus !== 'all')
+                <flux:badge color="blue" rounded>
+                    {{ __('Email: :status', ['status' => $emailStatus === 'sent' ? __('Sent') : __('Failed')]) }}
+                    <flux:badge.close wire:click="$set('emailStatus', 'all')" :aria-label="__('Remove email status filter')" />
+                </flux:badge>
+            @endif
+            @if ($rowFilter !== 'all')
+                <flux:badge color="blue" rounded>
+                    {{ match ($rowFilter) { 'missing_aiub_id' => __('Rows: Without AIUB ID'), 'duplicate_name' => __('Rows: Duplicate name'), default => __('Rows: Filtered') } }}
+                    <flux:badge.close wire:click="$set('rowFilter', 'all')" :aria-label="__('Remove row filter')" />
+                </flux:badge>
+            @endif
+        </div>
+    @endif
+
+    <flux:card class="min-w-0 max-w-full">
+        <div class="mb-4 flex flex-wrap justify-end gap-2">
+            <div class="hidden md:block">
+                <flux:button wire:click="$refresh" wire:loading.attr="disabled" wire:target="$refresh" icon="arrow-path">
+                    {{ __('Refresh table') }}
+                </flux:button>
+            </div>
             <flux:dropdown position="bottom" align="end">
                 <flux:button icon="ellipsis-horizontal" :aria-label="__('Table actions')" />
                 <flux:menu class="w-64">
+                    <flux:menu.item wire:click="downloadSelectedQrs" wire:loading.attr="disabled" wire:target="downloadSelectedQrs">
+                        {{ __('Download selected QRs') }}
+                    </flux:menu.item>
                     <flux:menu.submenu :heading="__('Send mail')">
                         <flux:menu.item wire:click="queueSelectedInvitations" wire:loading.attr="disabled" wire:target="queueSelectedInvitations">
                             {{ __('Queue selected emails') }}
@@ -1153,6 +1225,9 @@ new #[Title('Attendees')] class extends Component
                             {{ __('Queue membership kit reminders') }}
                         </flux:menu.item>
                     </flux:menu.submenu>
+                    <flux:menu.item wire:click="resetSelectedReminders" wire:loading.attr="disabled" wire:target="resetSelectedReminders" wire:confirm="{{ __('Reset reminders for the selected attendees to not queued?') }}">
+                        {{ __('Clear selected reminder mail status') }}
+                    </flux:menu.item>
                     <flux:menu.submenu :heading="__('Export options')">
                         <flux:checkbox.group wire:model.live="exportFields" :label="__('Columns to export')">
                             @foreach (self::EXPORT_FIELDS as $field)
@@ -1168,6 +1243,7 @@ new #[Title('Attendees')] class extends Component
             </flux:dropdown>
         </div>
 
+        <div class="min-w-0 max-w-full overflow-x-auto">
         <flux:checkbox.group wire:model.live="selected">
         <flux:table class="min-w-[72rem]" :paginate="$this->attendees" bleed>
             <flux:table.columns>
@@ -1276,6 +1352,7 @@ new #[Title('Attendees')] class extends Component
             </flux:table.rows>
         </flux:table>
         </flux:checkbox.group>
+        </div>
 
         <div class="mt-3 flex items-center justify-between gap-3">
             <flux:text>{{ trans_choice(':count attendee selected|:count attendees selected', count($selected), ['count' => count($selected)]) }}</flux:text>
@@ -1284,6 +1361,57 @@ new #[Title('Attendees')] class extends Component
         <flux:error name="selected" />
     </flux:card>
     @endif
+
+    <flux:modal name="mobile-attendee-filters" flyout position="bottom" class="space-y-6 md:hidden">
+        <div>
+            <flux:heading size="lg">{{ __('Filter attendees') }}</flux:heading>
+            <flux:text class="mt-2">{{ __('Choose which attendees appear in the table.') }}</flux:text>
+        </div>
+
+        <flux:radio.group wire:model.live="status" :label="__('Receipt status')" variant="buttons" class="w-full *:flex-1">
+            <flux:radio value="all" :label="__('All')" />
+            <flux:radio value="received" :label="__('Received')" />
+            <flux:radio value="unreceived" :label="__('Unreceived')" />
+        </flux:radio.group>
+
+        <flux:radio.group wire:model.live="emailStatus" :label="__('Email status')" variant="buttons" class="w-full *:flex-1">
+            <flux:radio value="all" :label="__('All')" />
+            <flux:radio value="sent" :label="__('Sent')" />
+            <flux:radio value="failed" :label="__('Failed')" />
+        </flux:radio.group>
+
+        <flux:select wire:model.live="rowFilter" :label="__('Rows')">
+            <flux:select.option value="all">{{ __('All attendees') }}</flux:select.option>
+            <flux:select.option value="missing_aiub_id">{{ __('Without AIUB ID') }}</flux:select.option>
+            <flux:select.option value="duplicate_name">{{ __('Duplicate name') }}</flux:select.option>
+        </flux:select>
+
+        <flux:select wire:model.live="perPage" :label="__('Rows per page')">
+            <flux:select.option value="10">10</flux:select.option>
+            <flux:select.option value="50">50</flux:select.option>
+            <flux:select.option value="100">100</flux:select.option>
+        </flux:select>
+
+        <flux:modal.close>
+            <flux:button variant="primary" class="w-full">{{ __('Done') }}</flux:button>
+        </flux:modal.close>
+    </flux:modal>
+
+    <flux:modal name="mobile-invitation-email" flyout position="bottom" class="space-y-6 md:hidden">
+        <div>
+            <flux:heading size="lg">{{ __('Invitation email') }}</flux:heading>
+            <flux:text class="mt-2">{{ __('Choose which attendee email address receives invitations and reminders.') }}</flux:text>
+        </div>
+
+        <flux:radio.group wire:model.live="recipientColumn" :label="__('Email address')" variant="buttons" class="w-full *:flex-1">
+            <flux:radio value="email" :label="__('Email')" />
+            <flux:radio value="outlook_email" :label="__('Outlook email')" />
+        </flux:radio.group>
+
+        <flux:modal.close>
+            <flux:button variant="primary" class="w-full">{{ __('Done') }}</flux:button>
+        </flux:modal.close>
+    </flux:modal>
 
     <flux:modal wire:model="showQr" variant="flyout" position="right" class="w-full md:w-[28rem]">
         @if ($qrAttendee && $qrImage)
