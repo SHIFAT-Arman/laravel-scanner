@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AttendeeLookupController;
+use App\Http\Controllers\AttendeeReceiptPdfController;
 use App\Http\Controllers\DashboardController;
 use Illuminate\Support\Facades\Route;
 
@@ -23,6 +24,10 @@ Route::middleware(['auth', 'active', 'verified'])->group(function () {
 
     Route::get('attendees/{uuid}', AttendeeLookupController::class)
         ->name('attendees.show');
+
+    Route::get('admin/attendees/{attendee}/receipt.pdf', AttendeeReceiptPdfController::class)
+        ->middleware('admin')
+        ->name('attendees.receipt-pdf');
 
     Route::livewire('admin/attendees', 'pages::attendees')
         ->middleware('admin')

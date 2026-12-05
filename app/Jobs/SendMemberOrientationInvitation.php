@@ -58,6 +58,7 @@ class SendMemberOrientationInvitation implements ShouldQueue
             Attendee::query()->whereKey($this->uuid)->update([
                 'invitation_email_status' => 'sent',
                 'invitation_email_sent_at' => now(),
+                'invitation_email_recipient' => $this->recipientEmail,
                 'invitation_email_error' => null,
             ]);
         } catch (Throwable $exception) {

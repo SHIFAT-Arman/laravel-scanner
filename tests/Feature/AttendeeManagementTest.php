@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Spatie\LaravelPdf\Facades\Pdf;
 
 beforeEach(function () {
     Schema::dropIfExists('attendees');
@@ -33,9 +34,11 @@ beforeEach(function () {
         $table->timestamp('received_at')->nullable();
         $table->string('invitation_email_status')->nullable();
         $table->timestamp('invitation_email_sent_at')->nullable();
+        $table->text('invitation_email_recipient')->nullable();
         $table->text('invitation_email_error')->nullable();
         $table->string('reminder_email_status')->nullable();
         $table->timestamp('reminder_email_sent_at')->nullable();
+        $table->text('reminder_email_recipient')->nullable();
         $table->text('reminder_email_error')->nullable();
     });
 });
@@ -92,6 +95,31 @@ test('admin can search and filter attendees', function () {
         ->set('status', 'unreceived')
         ->assertSeeText('Grace Hopper')
         ->assertDontSeeText('Ada Lovelace');
+});
+
+test('admin can download an attendee receipt PDF with delivery and receipt details', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $uuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        'uuid' => $uuid,
+        'name' => 'Ada Lovelace',
+        'aiub_id' => '23-50945-1',
+        'email' => 'ada@example.com',
+        'received' => true,
+        'received_at' => '2026-12-01 12:00:00',
+        'invitation_email_status' => 'sent',
+        'invitation_email_recipient' => 'ada@example.com',
+        'invitation_email_sent_at' => '2026-11-25 09:00:00',
+        'reminder_email_status' => 'sent',
+        'reminder_email_recipient' => 'ada@example.com',
+        'reminder_email_sent_at' => '2026-11-30 10:00:00',
+    ]);
+
+    Pdf::fake();
+
+    $this->actingAs($admin)->get(route('attendees.receipt-pdf', $uuid))->assertOk();
+
+    Pdf::assertRespondedWithPdf(fn ($pdf): bool => $pdf->contains('Ada Lovelace'));
 });
 
 test('admin can filter attendees by email status', function () {

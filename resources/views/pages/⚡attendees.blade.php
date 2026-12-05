@@ -334,6 +334,7 @@ new #[Title('Attendees')] class extends Component
             ->update([
                 'invitation_email_status' => null,
                 'invitation_email_sent_at' => null,
+                'invitation_email_recipient' => null,
                 'invitation_email_error' => null,
             ]);
     }
@@ -348,6 +349,7 @@ new #[Title('Attendees')] class extends Component
             ->update([
                 'reminder_email_status' => null,
                 'reminder_email_sent_at' => null,
+                'reminder_email_recipient' => null,
                 'reminder_email_error' => null,
             ]);
     }
@@ -1336,6 +1338,9 @@ new #[Title('Attendees')] class extends Component
                                 <flux:dropdown position="bottom" align="end">
                                     <flux:button size="sm" icon="ellipsis-horizontal" :aria-label="__('More actions for :name', ['name' => $attendee->name ?: $attendee->uuid])" />
                                     <flux:menu>
+                                        <flux:menu.item icon="document-arrow-down" :href="route('attendees.receipt-pdf', $attendee->uuid)" target="_blank">
+                                            {{ __('Download receipt PDF') }}
+                                        </flux:menu.item>
                                         <flux:menu.item icon="pencil" wire:click="edit(@js($attendee->uuid))">{{ __('Edit') }}</flux:menu.item>
                                         <flux:menu.item icon="user-plus" wire:click="addToFaculty(@js($attendee->uuid))">{{ __('Add to faculty') }}</flux:menu.item>
                                         <flux:menu.item icon="trash" variant="danger" wire:click="delete(@js($attendee->uuid))" wire:confirm="{{ __('Delete this attendee?') }}">{{ __('Delete') }}</flux:menu.item>
