@@ -7,6 +7,12 @@ use Illuminate\Support\Facades\Route;
 
 Route::view('/', 'welcome')->name('home');
 
+Route::get('preview/reminder-mail', function (): string {
+    abort_unless(app()->isLocal(), 404);
+
+    return (new \App\Mail\MemberOrientationReminder('preview', ''))->render();
+});
+
 Route::middleware(['auth', 'active', 'verified'])->group(function () {
     Route::get('dashboard', DashboardController::class)->name('dashboard');
 

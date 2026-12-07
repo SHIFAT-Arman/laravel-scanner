@@ -24,13 +24,15 @@
 
                             <p>Thank you for being a valued member of IEEE AIUB Student Branch.</p>
 
-                            <p style="margin: 24px 0 0;"><strong>Date:</strong> 30 November, 2026<br>
-                                <strong>Time:</strong> 12:40 PM to 2:40 PM<br>
+                            <p style="margin: 24px 0 0;"><strong>Date:</strong> 9 December, 2026<br>
+                                <strong>Time:</strong> 12:20 PM to 2:40 PM<br>
                                 <strong>Venue:</strong> Annex-9, 1st Floor, AIUB<br>
                                 <strong>Contact:</strong><br>
                                 Nazmul Islam: +880 1871-189169<br>
                                 Event Coordinator, IEEE AIUB Student Branch
                             </p>
+
+                            <p style="margin: 24px 0 0;"><mark style="background: #dc2626; color: #ffffff; padding: 2px 4px;"><strong>This is the last and only chance to claim you kits</strong></mark></p>
 
                             <p style="margin: 24px 0 0;">Regards,<br>IEEE AIUB Student Branch</p>
                         </td>
