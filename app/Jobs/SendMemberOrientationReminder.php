@@ -54,6 +54,7 @@ class SendMemberOrientationReminder implements ShouldQueue
             Attendee::query()->whereKey($this->uuid)->update([
                 'reminder_email_status' => 'sent',
                 'reminder_email_sent_at' => now(),
+                'reminder_email_recipient' => $this->recipientEmail,
                 'reminder_email_error' => null,
             ]);
         } catch (Throwable $exception) {

@@ -14,9 +14,11 @@ beforeEach(function (): void {
         $table->text('outlook_email')->nullable();
         $table->string('invitation_email_status')->nullable();
         $table->timestamp('invitation_email_sent_at')->nullable();
+        $table->text('invitation_email_recipient')->nullable();
         $table->text('invitation_email_error')->nullable();
         $table->string('reminder_email_status')->nullable();
         $table->timestamp('reminder_email_sent_at')->nullable();
+        $table->text('reminder_email_recipient')->nullable();
         $table->text('reminder_email_error')->nullable();
     });
 });

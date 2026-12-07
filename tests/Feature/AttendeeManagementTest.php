@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Livewire\Livewire;
+use Spatie\LaravelPdf\Facades\Pdf;
 
 beforeEach(function () {
     Schema::dropIfExists('attendees');
@@ -33,9 +34,11 @@ beforeEach(function () {
         $table->timestamp('received_at')->nullable();
         $table->string('invitation_email_status')->nullable();
         $table->timestamp('invitation_email_sent_at')->nullable();
+        $table->text('invitation_email_recipient')->nullable();
         $table->text('invitation_email_error')->nullable();
         $table->string('reminder_email_status')->nullable();
         $table->timestamp('reminder_email_sent_at')->nullable();
+        $table->text('reminder_email_recipient')->nullable();
         $table->text('reminder_email_error')->nullable();
     });
 });
@@ -94,6 +97,31 @@ test('admin can search and filter attendees', function () {
         ->assertDontSeeText('Ada Lovelace');
 });
 
+test('admin can download an attendee receipt PDF with delivery and receipt details', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $uuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        'uuid' => $uuid,
+        'name' => 'Ada Lovelace',
+        'aiub_id' => '23-50945-1',
+        'email' => 'ada@example.com',
+        'received' => true,
+        'received_at' => '2026-12-01 12:00:00',
+        'invitation_email_status' => 'sent',
+        'invitation_email_recipient' => 'ada@example.com',
+        'invitation_email_sent_at' => '2026-11-25 09:00:00',
+        'reminder_email_status' => 'sent',
+        'reminder_email_recipient' => 'ada@example.com',
+        'reminder_email_sent_at' => '2026-11-30 10:00:00',
+    ]);
+
+    Pdf::fake();
+
+    $this->actingAs($admin)->get(route('attendees.receipt-pdf', $uuid))->assertOk();
+
+    Pdf::assertRespondedWithPdf(fn ($pdf): bool => $pdf->contains('Ada Lovelace'));
+});
+
 test('admin can filter attendees by email status', function () {
     $admin = User::factory()->create(['role' => 'admin']);
     DB::table('attendees')->insert([
@@ -112,6 +140,24 @@ test('admin can filter attendees by email status', function () {
         ->assertSeeText('Failed Invitation')
         ->assertDontSeeText('Sent Invitation')
         ->assertDontSeeText('Queued Invitation');
+});
+
+test('active attendee filters are shown as removable chips', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->assertDontSeeText('Active filters:')
+        ->set('status', 'unreceived')
+        ->set('emailStatus', 'sent')
+        ->set('rowFilter', 'missing_aiub_id')
+        ->assertSeeText('Receipt: Unreceived')
+        ->assertSeeText('Email: Sent')
+        ->assertSeeText('Rows: Without AIUB ID')
+        ->set('status', 'all')
+        ->set('emailStatus', 'all')
+        ->set('rowFilter', 'all')
+        ->assertDontSeeText('Active filters:');
 });
 
 test('admin can filter attendees with missing AIUB IDs or duplicate names', function () {
@@ -816,6 +862,33 @@ test('admin can queue receipt reminders only for unreceived attendees', function
     $this->assertDatabaseHas('attendees', ['uuid' => $receivedUuid, 'reminder_email_status' => null]);
 });
 
+test('admin can reset reminders for selected attendees', function () {
+    $admin = User::factory()->create(['role' => 'admin']);
+    $selectedUuids = [(string) Str::uuid(), (string) Str::uuid()];
+    $unselectedUuid = (string) Str::uuid();
+    DB::table('attendees')->insert([
+        ['uuid' => $selectedUuids[0], 'reminder_email_status' => 'sent', 'reminder_email_sent_at' => now(), 'reminder_email_error' => 'Old error'],
+        ['uuid' => $selectedUuids[1], 'reminder_email_status' => 'failed', 'reminder_email_sent_at' => now(), 'reminder_email_error' => 'Mailbox rejected'],
+        ['uuid' => $unselectedUuid, 'reminder_email_status' => 'queued', 'reminder_email_sent_at' => null, 'reminder_email_error' => null],
+    ]);
+
+    Livewire::actingAs($admin)
+        ->test('pages::attendees')
+        ->set('selected', $selectedUuids)
+        ->call('resetSelectedReminders')
+        ->assertHasNoErrors();
+
+    foreach ($selectedUuids as $uuid) {
+        $this->assertDatabaseHas('attendees', [
+            'uuid' => $uuid,
+            'reminder_email_status' => null,
+            'reminder_email_sent_at' => null,
+            'reminder_email_error' => null,
+        ]);
+    }
+    $this->assertDatabaseHas('attendees', ['uuid' => $unselectedUuid, 'reminder_email_status' => 'queued']);
+});
+
 test('kit reminder job does not send after receipt is collected', function () {
     Mail::fake();
     $uuid = (string) Str::uuid();
@@ -865,12 +938,14 @@ test('kit reminder job sends once and records delivery', function () {
 test('invitation batches are limited to one hundred attendees', function () {
     Queue::fake([SendMemberOrientationInvitation::class]);
     $admin = User::factory()->create(['role' => 'admin']);
+    $uuids = collect(range(1, 101))->map(fn (): string => (string) Str::uuid())->all();
+    DB::table('attendees')->insert(array_map(fn (string $uuid): array => ['uuid' => $uuid], $uuids));
 
-    Livewire::actingAs($admin)
+    $component = Livewire::actingAs($admin)
         ->test('pages::attendees')
-        ->set('selected', collect(range(1, 101))->map(fn (): string => (string) Str::uuid())->all())
-        ->call('queueSelectedInvitations')
-        ->assertHasErrors(['selected' => 'max']);
+        ->set('perPage', 100);
+    $component->instance()->selected = $uuids;
+    $component->call('queueSelectedInvitations')->assertHasErrors('selected');
 
     Queue::assertNothingPushed();
 });
@@ -906,12 +981,14 @@ test('admin can download a controlled QR batch', function () {
 
 test('QR batches are limited to one hundred attendees', function () {
     $admin = User::factory()->create(['role' => 'admin']);
+    $uuids = collect(range(1, 101))->map(fn (): string => (string) Str::uuid())->all();
+    DB::table('attendees')->insert(array_map(fn (string $uuid): array => ['uuid' => $uuid], $uuids));
 
-    Livewire::actingAs($admin)
+    $component = Livewire::actingAs($admin)
         ->test('pages::attendees')
-        ->set('selected', collect(range(1, 101))->map(fn (): string => (string) Str::uuid())->all())
-        ->call('downloadSelectedQrs')
-        ->assertHasErrors(['selected' => 'max'])
+        ->set('perPage', 100);
+    $component->instance()->selected = $uuids;
+    $component->call('downloadSelectedQrs')->assertHasErrors('selected')
         ->assertNoFileDownloaded();
 });
 
