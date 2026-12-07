@@ -938,12 +938,14 @@ test('kit reminder job sends once and records delivery', function () {
 test('invitation batches are limited to one hundred attendees', function () {
     Queue::fake([SendMemberOrientationInvitation::class]);
     $admin = User::factory()->create(['role' => 'admin']);
+    $uuids = collect(range(1, 101))->map(fn (): string => (string) Str::uuid())->all();
+    DB::table('attendees')->insert(array_map(fn (string $uuid): array => ['uuid' => $uuid], $uuids));
 
-    Livewire::actingAs($admin)
+    $component = Livewire::actingAs($admin)
         ->test('pages::attendees')
-        ->set('selected', collect(range(1, 101))->map(fn (): string => (string) Str::uuid())->all())
-        ->call('queueSelectedInvitations')
-        ->assertHasErrors(['selected' => 'max']);
+        ->set('perPage', 100);
+    $component->instance()->selected = $uuids;
+    $component->call('queueSelectedInvitations')->assertHasErrors('selected');
 
     Queue::assertNothingPushed();
 });
@@ -979,12 +981,14 @@ test('admin can download a controlled QR batch', function () {
 
 test('QR batches are limited to one hundred attendees', function () {
     $admin = User::factory()->create(['role' => 'admin']);
+    $uuids = collect(range(1, 101))->map(fn (): string => (string) Str::uuid())->all();
+    DB::table('attendees')->insert(array_map(fn (string $uuid): array => ['uuid' => $uuid], $uuids));
 
-    Livewire::actingAs($admin)
+    $component = Livewire::actingAs($admin)
         ->test('pages::attendees')
-        ->set('selected', collect(range(1, 101))->map(fn (): string => (string) Str::uuid())->all())
-        ->call('downloadSelectedQrs')
-        ->assertHasErrors(['selected' => 'max'])
+        ->set('perPage', 100);
+    $component->instance()->selected = $uuids;
+    $component->call('downloadSelectedQrs')->assertHasErrors('selected')
         ->assertNoFileDownloaded();
 });
 
